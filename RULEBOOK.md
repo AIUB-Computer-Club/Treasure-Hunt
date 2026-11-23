@@ -24,18 +24,14 @@ This is the core mechanic: **every team gets its own unique QR code for every ro
 Each QR code encodes a short text token with this pattern:
 
 ```
-<TEAM-ID>-R<ROUND-NUMBER>
+<TEAM-SECRET>-R<ROUND-NUMBER>
 ```
 
-Examples:
-- `THT-001-R1` → Team `THT-001`, Round 1
-- `THT-001-R2` → Team `THT-001`, Round 2
-- `THT-002-R1` → Team `THT-002`, Round 1
+Where `<TEAM-SECRET>` is a random code generated once when the team is created (e.g. `K3F9QZAB1C`) — **not** the team's login ID. Example: `K3F9QZAB1C-R1`.
 
-The token is **not stored anywhere** — it's computed on the fly from the team's ID and the round's number (`` `${team.id}-R${round.id}`.toUpperCase() ``). This means:
-- No database of tokens to keep in sync.
-- Any team + any round combination always has a predictable, valid code.
-- The admin's "Checkpoints & QR codes" page generates these on demand — pick a team, and it renders that team's 5 QR codes (one per round) ready to print.
+This is deliberate: a token must **not** be guessable from information a team already knows (like its own login ID). If tokens were just `<TEAM-ID>-R<ROUND>`, anyone could type in a rival team's ID and forge a valid-looking code without ever finding the real QR. The random secret closes that gap — the token for a given team/round combo can only be produced (or recognized) by reading it off that team's actual printed QR code.
+
+The secret is stored once per team (generated at team creation, or backfilled automatically for teams created before this existed) and the token itself is still computed on the fly from `secret + round number` — no separate token database to keep in sync. The admin's "Checkpoints & QR codes" page generates these on demand — pick a team, and it renders that team's QR codes ready to print.
 
 ### How a scan is matched
 

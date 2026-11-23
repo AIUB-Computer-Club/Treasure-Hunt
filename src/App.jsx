@@ -9,7 +9,8 @@ const initialStages = [
   { id: 4, name: "Sports Office", riddle: "Before the game begins, permission matters. Find the office connected with sports and football activities.", location: "Sports Office", points: 10 },
   { id: 5, name: "Final Control Desk", riddle: "Your final destination is where the organizers are waiting to verify the treasure.", location: "Final Control Desk", points: 10 },
 ];
-const tokenFor = (team, stage) => `${team.id}-R${stage.id}`.toUpperCase();
+const generateSecret = () => Math.random().toString(36).slice(2,8).toUpperCase() + Math.random().toString(36).slice(2,6).toUpperCase();
+const tokenFor = (team, stage) => `${team.secret}-R${stage.id}`.toUpperCase();
 const riddleFor = (team, stage) => team.riddleOverrides?.[stage.id] ?? stage.riddle;
 const stagesFor = (stages, team) => stages.filter(s => !s.teamId || s.teamId === team.id);
 const demoMembers = [
@@ -20,14 +21,18 @@ const demoMembers = [
   { id: "T001-M5", name: "Raisa Khan", pin: "1005" },
 ];
 const seedTeams = [
-  { id: "THT-001", name: "The Clue Crew", password: "team123", stage: 1, completed: [], members: demoMembers, riddleOverrides: {} },
-  { id: "THT-002", name: "Campus Explorers", password: "team123", stage: 1, completed: [], members: demoMembers.map((m,i)=>({...m,id:`T002-M${i+1}`})), riddleOverrides: {} },
-  { id: "THT-003", name: "The Brainy Bunch", password: "team123", stage: 1, completed: [], members: demoMembers.map((m,i)=>({...m,id:`T003-M${i+1}`})), riddleOverrides: {} },
+  { id: "THT-001", name: "The Clue Crew", password: "team123", stage: 1, completed: [], members: demoMembers, riddleOverrides: {}, secret: generateSecret() },
+  { id: "THT-002", name: "Campus Explorers", password: "team123", stage: 1, completed: [], members: demoMembers.map((m,i)=>({...m,id:`T002-M${i+1}`})), riddleOverrides: {}, secret: generateSecret() },
+  { id: "THT-003", name: "The Brainy Bunch", password: "team123", stage: 1, completed: [], members: demoMembers.map((m,i)=>({...m,id:`T003-M${i+1}`})), riddleOverrides: {}, secret: generateSecret() },
 ];
 const seed = () => ({ teams: seedTeams, stages: initialStages, penalties: {} });
 function readData() {
-  try { return JSON.parse(localStorage.getItem("campusQuestData")) || seed(); }
-  catch { return seed(); }
+  try {
+    const parsed = JSON.parse(localStorage.getItem("campusQuestData"));
+    if (!parsed) return seed();
+    parsed.teams = parsed.teams.map(t => t.secret ? t : {...t, secret: generateSecret()});
+    return parsed;
+  } catch { return seed(); }
 }
 function saveData(data) { localStorage.setItem("campusQuestData", JSON.stringify(data)); }
 function Icon({ children }) { return <span className="icon">{children}</span>; }
@@ -104,7 +109,7 @@ function App() {
     if (data.teams.some(t=>t.id.toLowerCase()===id.toLowerCase())) return { ok:false, message:"That team ID already exists." };
     const memberCount = Math.max(1, Math.min(10, Number(team.memberCount)||5));
     const members = Array.from({length:memberCount},(_,i)=>({ id:`${id}-M${i+1}`, name:team.memberNames?.[i]?.trim() || `Member ${i+1}`, pin:String(Math.floor(1000+Math.random()*9000)) }));
-    const newTeam = { id, name: team.name.trim()||id, password: team.password.trim()||"team123", stage:1, completed:[], members, riddleOverrides:{} };
+    const newTeam = { id, name: team.name.trim()||id, password: team.password.trim()||"team123", stage:1, completed:[], members, riddleOverrides:{}, secret: generateSecret() };
     setData(old => ({...old, teams:[...old.teams, newTeam]}));
     return { ok:true, team:newTeam };
   };
@@ -167,7 +172,7 @@ function Dashboard({team,stages,score,setPage}) {
   const total=stages.length, done=team.completed.length, next=stages.find(s=>s.id===team.stage);
   return <>
     <div className="page-intro"><div><span className="eyebrow">YOUR MISSION STARTS HERE</span><h1>Welcome, {team.name.split(" ")[0]} <span className="wave">✦</span></h1><p>Stay sharp, work together and follow every clue to the treasure.</p></div><div className="team-pill"><span className="team-icon">♟</span><div><small>YOUR TEAM</small><b>{team.id}</b></div></div></div>
-    <div className="stat-grid"><Stat icon="⌖" label="Current stage" value={`${Math.min(team.stage,total)} / ${total}`} detail="Keep moving forward"/><Stat icon="✓" label="Completed" value={`${done} / ${total}`} detail="Checkpoints cleared"/><Stat icon="♛" label="Your points" value={score} detail="Total earned points"/></div>
+    <div className="stat-grid"><Stat icon="⌖" label="Current stage" value={`${Math.min(done+1,total)} / ${total}`} detail="Keep moving forward"/><Stat icon="✓" label="Completed" value={`${done} / ${total}`} detail="Checkpoints cleared"/><Stat icon="♛" label="Your points" value={score} detail="Total earned points"/></div>
     <div className="dashboard-grid"><section className="card next-card"><div className="card-heading"><div><span className="eyebrow">UP NEXT</span><h2>{next?"Your next clue":"Treasure completed!"}</h2></div><span className="clue-icon">✧</span></div>{next?<><div className="riddle-text">{riddleFor(team,next)}</div><div className="clue-meta"><span>♛ {next.points} points</span></div><button className="primary-btn" onClick={()=>setPage("scan")}>Scan checkpoint QR <span>→</span></button></>:<div className="success-note">All checkpoints cleared. Visit the control desk for final verification.</div>}</section>
       <section className="card team-card"><div className="card-heading"><div><span className="eyebrow">THE CREW</span><h2>Your team members</h2></div><span className="count-pill">{String(team.members.length).padStart(2,"0")} MEMBERS</span></div><div className="member-list">{team.members.map((m,i)=><div className="member-row" key={m.id}><div className={`member-avatar color-${i+1}`}>{m.name.split(" ").map(x=>x[0]).join("").slice(0,2)}</div><div className="member-info"><b>{m.name}</b><small>{m.id}</small></div><span className="member-check">{team.completed.length>i?"✓":"•"}</span></div>)}</div></section></div>
     <section className="card progress-card"><div className="card-heading"><div><span className="eyebrow">YOUR JOURNEY</span><h2>Checkpoint progress</h2></div><b className="progress-percent">{Math.round(done/total*100)}%</b></div><div className="progress-bar"><span style={{width:`${done/total*100}%`}}/></div></section>
@@ -192,8 +197,10 @@ function Scanner({data,currentTeam,completeStage,notify,setPage}) {
     const token=manualToken.includes("token=")?new URL(manualToken).searchParams.get("token"):manualToken;
     const result=completeStage(token);setScanResult(result);
   };
-  return <><div className="page-intro"><div><span className="eyebrow">CHECKPOINT VALIDATION</span><h1>Scan & discover</h1><p>Scan the QR code at your current location to unlock the next clue.</p></div><div className="stage-chip">STAGE {String(currentTeam?.stage||1).padStart(2,"0")} / {String(currentTeam?stagesFor(data.stages,currentTeam).length:0).padStart(2,"0")}</div></div>
-    <div className="scanner-layout"><section className="card scanner-main"><div className="scanner-title"><div className="scanner-icon">▦</div><div><h2>QR code scanner</h2><p>Point your camera at the checkpoint QR code.</p></div></div><div className="scanner-window">{camera?<div id="qr-reader"/>:<div className="scanner-placeholder"><div className="scan-frame"><span>▦</span></div><b>Ready to scan?</b><small>Allow camera access when your browser asks.</small><button className="primary-btn" onClick={()=>setCamera(true)}>Open camera scanner</button></div>}</div><div className="or-divider"><span>OR ENTER TOKEN MANUALLY</span></div><input className="token-input" value={manualToken} onChange={e=>setManualToken(e.target.value)} placeholder={`Enter checkpoint token e.g. ${currentTeam?.id||"THT-001"}-R1`}/><button className="primary-btn full-btn" onClick={submit} disabled={!manualToken}>Verify checkpoint <span>→</span></button>{scanResult&&<div className={`scan-feedback ${scanResult.ok?"good":"bad"}`}>{scanResult.ok?"✓":"!"} {scanResult.message}{scanResult.ok&&<button onClick={()=>setPage("dashboard")}> View dashboard →</button>}</div>}</section><aside className="card scan-help"><span className="eyebrow">HOW IT WORKS</span><h2>Two simple steps</h2><div className="how-row"><span>01</span><div><b>Find the checkpoint</b><small>Use the riddle on your dashboard to locate the QR code.</small></div></div><div className="how-row"><span>02</span><div><b>Scan the QR code</b><small>Any team member can scan the code placed at the correct campus location.</small></div></div></aside></div></>;
+  const myStages=currentTeam?stagesFor(data.stages,currentTeam):[];
+  const doneCount=currentTeam?.completed.length||0;
+  return <><div className="page-intro"><div><span className="eyebrow">CHECKPOINT VALIDATION</span><h1>Scan & discover</h1><p>Scan the QR code at your current location to unlock the next clue.</p></div><div className="stage-chip">STAGE {String(Math.min(doneCount+1,myStages.length||1)).padStart(2,"0")} / {String(myStages.length).padStart(2,"0")}</div></div>
+    <div className="scanner-layout"><section className="card scanner-main"><div className="scanner-title"><div className="scanner-icon">▦</div><div><h2>QR code scanner</h2><p>Point your camera at the checkpoint QR code.</p></div></div><div className="scanner-window">{camera?<div id="qr-reader"/>:<div className="scanner-placeholder"><div className="scan-frame"><span>▦</span></div><b>Ready to scan?</b><small>Allow camera access when your browser asks.</small><button className="primary-btn" onClick={()=>setCamera(true)}>Open camera scanner</button></div>}</div><div className="or-divider"><span>OR ENTER TOKEN MANUALLY</span></div><input className="token-input" value={manualToken} onChange={e=>setManualToken(e.target.value)} placeholder="Enter the checkpoint token from the QR code"/><button className="primary-btn full-btn" onClick={submit} disabled={!manualToken}>Verify checkpoint <span>→</span></button>{scanResult&&<div className={`scan-feedback ${scanResult.ok?"good":"bad"}`}>{scanResult.ok?"✓":"!"} {scanResult.message}{scanResult.ok&&<button onClick={()=>setPage("dashboard")}> View dashboard →</button>}</div>}</section><aside className="card scan-help"><span className="eyebrow">HOW IT WORKS</span><h2>Two simple steps</h2><div className="how-row"><span>01</span><div><b>Find the checkpoint</b><small>Use the riddle on your dashboard to locate the QR code.</small></div></div><div className="how-row"><span>02</span><div><b>Scan the QR code</b><small>Any team member can scan the code placed at the correct campus location.</small></div></div></aside></div></>;
 }
 function Leaderboard({teams,scoreFor,stages}) { return <><div className="page-intro"><div><span className="eyebrow">THE RACE TO THE TREASURE</span><h1>Leaderboard</h1><p>See how every team is performing in the hunt.</p></div><div className="stage-chip">LIVE RANKING</div></div><section className="card table-card"><div className="table-heading"><div><h2>Team standings</h2><p>Ranked by points and completed checkpoints.</p></div><span className="count-pill">{teams.length} TEAMS</span></div><div className="table-scroll"><table><thead><tr><th>RANK</th><th>TEAM</th><th>CHECKPOINTS</th><th>POINTS</th><th>STATUS</th></tr></thead><tbody>{teams.map((t,i)=>{const total=stagesFor(stages,t).length;return <tr key={t.id}><td><span className={`rank rank-${i+1}`}>{String(i+1).padStart(2,"0")}</span></td><td><b>{t.name}</b><small>{t.id}</small></td><td>{t.completed.length} / {total}</td><td><b>{scoreFor(t)}</b></td><td><span className={`table-status ${t.completed.length>=total?"finished":"playing"}`}>{t.completed.length>=total?"Completed":"In progress"}</span></td></tr>;})}</tbody></table></div></section></>; }
 function Admin({data,leaderboard,scoreFor,setPage,resetDemo}) {
@@ -242,7 +249,7 @@ function Checkpoints({data,setData,notify,addStage,deleteStage,setTeamRiddle}) {
     notify(`Checkpoint "${stage.name}" removed.`);
     setConfirmId(null);
   };
-  return <><div className="page-intro"><div><span className="eyebrow">GAME SETUP</span><h1>Checkpoints & QR codes</h1><p>Each team gets its own unique QR code per round — no two teams share a code.</p></div><span className="stage-chip">{String(data.stages.length).padStart(2,"0")} ROUNDS</span></div>
+  return <><div className="page-intro"><div><span className="eyebrow">GAME SETUP</span><h1>Checkpoints & QR codes</h1><p>Each team gets its own unique QR code per round — no two teams share a code.</p></div><span className="stage-chip">{String(team?stagesFor(data.stages,team).length:data.stages.length).padStart(2,"0")} ROUNDS{team?` FOR ${team.id}`:""}</span></div>
     <section className="card">
       <div className="card-heading"><div><span className="eyebrow">NEW ROUND</span><h2>Add a checkpoint</h2></div></div>
       <p style={{fontSize:"11px",color:"#8490a3",margin:"0 0 4px"}}>Choose "All teams" to create a round everyone gets. Pick one team to create a round that exists only for that team — it won't appear anywhere for other teams at all (not in their rounds list, QR grid, or progress count).</p>
@@ -260,7 +267,7 @@ function Checkpoints({data,setData,notify,addStage,deleteStage,setTeamRiddle}) {
       <div className="card-heading"><div><span className="eyebrow">PER-TEAM RIDDLES — EDITS BELOW ONLY AFFECT THIS TEAM</span><h2>Pick a team</h2></div><select value={teamId} onChange={e=>setTeamId(e.target.value)}>{data.teams.map(t=><option value={t.id} key={t.id}>{t.name} · {t.id}</option>)}</select></div>
     </section>
     {!team ? <div className="panel">Create a team first to generate its QR codes.</div> :
-    <div className="checkpoint-grid">{stagesFor(data.stages,team).map(s=>{const token=tokenFor(team,s);const custom=riddleFor(team,s)!==s.riddle;return <div className="card checkpoint-card" key={s.id}><div className="checkpoint-card-top"><span className="eyebrow">ROUND {String(s.id).padStart(2,"0")}{s.teamId && <em style={{marginLeft:"6px",color:"#8c97a9",fontWeight:400,fontStyle:"normal"}}>(exclusive)</em>}</span><span className="points-tag">+{s.points} PTS</span></div><h2>{s.location}</h2>
+    <div className="checkpoint-grid">{stagesFor(data.stages,team).map((s,idx)=>{const token=tokenFor(team,s);const custom=riddleFor(team,s)!==s.riddle;return <div className="card checkpoint-card" key={s.id}><div className="checkpoint-card-top"><span className="eyebrow">ROUND {String(idx+1).padStart(2,"0")}{s.teamId && <em style={{marginLeft:"6px",color:"#8c97a9",fontWeight:400,fontStyle:"normal"}}>(exclusive)</em>}</span><span className="points-tag">+{s.points} PTS</span></div><h2>{s.location}</h2>
       <label style={{display:"block",fontSize:"10px",fontWeight:700,color:"#64718a",margin:"10px 0 6px"}}>Riddle for {team.name} {custom && <em style={{color:"#8c97a9",fontWeight:400}}>(custom)</em>}</label>
       <textarea value={riddleValue(s)} onChange={e=>setEdits(prev=>({...prev,[s.id]:e.target.value}))} className="riddle-edit"/>
       <div className="token-line"><button className="outline-btn" onClick={()=>saveRiddle(s)}>Save riddle</button>{custom && <button className="text-button" onClick={()=>useDefaultRiddle(s)}>Use default</button>}</div>
