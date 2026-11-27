@@ -161,7 +161,7 @@ function App() {
       <div className="content">
         {user.role==="admin" ? (
           page==="checkpoints" ? <Checkpoints data={data} setData={setData} notify={notify} addStage={addStage} deleteStage={deleteStage} setTeamRiddle={setTeamRiddle}/> :
-          page==="teams" ? <Teams data={data} notify={notify} addTeam={addTeam} deleteTeam={deleteTeam}/> :
+          page==="teams" ? <Teams data={data} notify={notify} addTeam={addTeam} deleteTeam={deleteTeam} updateTeam={updateTeam}/> :
           page==="leaderboard" ? <Leaderboard teams={leaderboard} scoreFor={scoreFor} stages={data.stages}/> :
           <Admin data={data} leaderboard={leaderboard} scoreFor={scoreFor} setPage={setPage} resetDemo={resetDemo}/>
         ) : (
@@ -291,11 +291,13 @@ function Checkpoints({data,setData,notify,addStage,deleteStage,setTeamRiddle}) {
       </div>
     </div>;})}</div>}</>;
 }
-function Teams({data,notify,addTeam,deleteTeam}) {
+function Teams({data,notify,addTeam,deleteTeam,updateTeam}) {
   const emptyForm={id:"",name:"",password:"team123",memberCount:5,memberNames:Array(5).fill("")};
   const [form,setForm]=useState(emptyForm);
   const [revealed,setRevealed]=useState(null);
   const [confirmId,setConfirmId]=useState(null);
+  const [editId,setEditId]=useState(null);
+  const [editForm,setEditForm]=useState(null);
   const setMemberCount=(value)=>{
     const count=Math.max(1,Math.min(10,Number(value)||1));
     const memberNames=Array.from({length:count},(_,i)=>form.memberNames[i]||"");
@@ -320,6 +322,35 @@ function Teams({data,notify,addTeam,deleteTeam}) {
     setConfirmId(null);
     if(revealed?.id===team.id) setRevealed(null);
   };
+  const startEdit=(t)=>{
+    setConfirmId(null);
+    setEditId(t.id);
+    setEditForm({name:t.name,password:t.password,memberCount:t.members.length,memberNames:t.members.map(m=>m.name)});
+  };
+  const cancelEdit=()=>{ setEditId(null); setEditForm(null); };
+  const setEditMemberCount=(value)=>{
+    const count=Math.max(1,Math.min(10,Number(value)||1));
+    const memberNames=Array.from({length:count},(_,i)=>editForm.memberNames[i]||"");
+    setEditForm({...editForm,memberCount:value,memberNames});
+  };
+  const setEditMemberName=(i,value)=>{
+    const memberNames=[...editForm.memberNames];
+    memberNames[i]=value;
+    setEditForm({...editForm,memberNames});
+  };
+  const saveEdit=(team)=>{
+    const name=editForm.name.trim();
+    if(!name){notify("Team name is required.");return;}
+    const count=Math.max(1,Math.min(10,Number(editForm.memberCount)||1));
+    const members=Array.from({length:count},(_,i)=>{
+      const existing=team.members[i];
+      const memberName=editForm.memberNames[i]?.trim()||`Member ${i+1}`;
+      return existing ? {...existing,name:memberName} : {id:`${team.id}-M${i+1}`,name:memberName,pin:String(Math.floor(1000+Math.random()*9000))};
+    });
+    updateTeam(team.id, t=>({...t,name,password:editForm.password.trim()||t.password,members}));
+    notify(`Team ${team.id} updated.`);
+    cancelEdit();
+  };
   return <><div className="page-intro"><div><span className="eyebrow">GAME SETUP</span><h1>Teams</h1><p>Register teams and generate member PINs.</p></div><span className="stage-chip">{data.teams.length} TEAMS</span></div>
     <div className="dashboard-grid">
       <section className="card">
@@ -341,9 +372,24 @@ function Teams({data,notify,addTeam,deleteTeam}) {
       </section>
       <section className="card">
         <div className="card-heading"><div><span className="eyebrow">REGISTERED</span><h2>All teams</h2></div></div>
-        {data.teams.map(t=><div className="admin-team-row" key={t.id}><div className="team-mini-avatar">{t.name[0]}</div><div className="member-info"><b>{t.name}</b><small>{t.id} · {t.members.length} members</small></div>
+        {data.teams.map(t=><div key={t.id}>
+          <div className="admin-team-row"><div className="team-mini-avatar">{t.name[0]}</div><div className="member-info"><b>{t.name}</b><small>{t.id} · {t.members.length} members</small></div>
           {confirmId===t.id ? <><button className="outline-btn" onClick={()=>remove(t)}>Confirm delete</button><button className="text-button" onClick={()=>setConfirmId(null)}>Cancel</button></>
-            : <button className="text-button" onClick={()=>setConfirmId(t.id)}>Delete</button>}
+            : editId===t.id ? <button className="text-button" onClick={cancelEdit}>Close</button>
+            : <span style={{display:"flex",gap:"6px"}}><button className="text-button" onClick={()=>startEdit(t)}>Edit</button><button className="text-button" onClick={()=>setConfirmId(t.id)}>Delete</button></span>}
+          </div>
+          {editId===t.id && editForm && <div className="card" style={{background:"#fafbfe",margin:"0 0 14px"}}>
+            <div className="verify-fields">
+              <div><label>Team name</label><input value={editForm.name} onChange={e=>setEditForm({...editForm,name:e.target.value})}/></div>
+              <div><label>Password</label><input value={editForm.password} onChange={e=>setEditForm({...editForm,password:e.target.value})}/></div>
+              <div><label>Number of members</label><input type="number" min="1" max="10" value={editForm.memberCount} onChange={e=>setEditMemberCount(e.target.value)}/></div>
+            </div>
+            <label>Member names</label>
+            <div className="verify-fields">
+              {editForm.memberNames.map((name,i)=><div key={i}><input value={name} onChange={e=>setEditMemberName(i,e.target.value)} placeholder={`Member ${i+1} name`}/></div>)}
+            </div>
+            <div className="token-line"><button className="primary-btn" onClick={()=>saveEdit(t)}>Save changes</button><button className="text-button" onClick={cancelEdit}>Cancel</button></div>
+          </div>}
         </div>)}
       </section>
     </div>
