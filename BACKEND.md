@@ -118,17 +118,20 @@ Different teams can therefore have different total round counts. Every "X / Y ro
 
 ## 4. QR tokens — must not be guessable
 
-Each round's QR code encodes a short text token. **The token must not be derivable from information a team already has, like its own login ID.** If you generate tokens as `"{team_id}-R{round_id}"`, any team (or a stranger who knows a team's login ID, which is usually public/guessable, like `THT-001`, `THT-002`...) could type in another team's token and fraudulently complete their checkpoints without ever finding the real QR code.
+Each round's QR code encodes a short text token. **The token must not be derivable from information a team already has, like its own login ID — or like one of its own other tokens.** If you generate tokens as `"{team_id}-R{round_id}"`, any team (or a stranger who knows a team's login ID, which is usually public/guessable, like `THT-001`, `THT-002`...) could type in another team's token and fraudulently complete their checkpoints without ever finding the real QR code.
 
-Current approach: each team gets a random `secret` (generated server-side with a cryptographically secure random source, not PHP's `rand()`/`mt_rand()` — use `random_bytes()` or `bin2hex(random_bytes(8))`), generated once at team creation and stored in `teams.secret`. The token for a given team + round is:
+**Don't stop at swapping the team ID for a secret, though.** An earlier version of this app used `"{team_secret}-R{round_id}"`, which closes the cross-team leak but opens a same-team one: the moment a team scans round 1 and sees their own token (e.g. `4MNUP3P5PM-R2`), the `-R{n}` suffix is a plain incrementing integer, so they can simply write `-R3`, `-R4`... themselves and finish the whole hunt without ever finding rounds 3–5 in person. Any scheme where the token is a *concatenation* of the secret and the round number has this problem, no matter how the secret itself is generated — the round number must not appear in the token in recoverable form.
+
+Current approach: each team gets a random `secret` (generated server-side with a cryptographically secure random source, not PHP's `rand()`/`mt_rand()` — use `random_bytes()` or `bin2hex(random_bytes(8))`), generated once at team creation and stored in `teams.secret`. The token for a given team + round is a **one-way hash** of the secret and round ID, not a concatenation:
 
 ```php
 function tokenFor(array $team, array $stage): string {
-    return strtoupper($team['secret'] . '-R' . $stage['id']);
+    $hash = hash('sha256', $team['secret'] . ':' . $stage['id'] . ':jarvis5-qr-salt');
+    return strtoupper(substr($hash, 0, 10));
 }
 ```
 
-This is **computed on demand, not stored per-round** — no token database to keep in sync, and the admin's QR-generation screen can always regenerate the correct code for any team/round pair just from `teams.secret`.
+Because it's a one-way hash, knowing one round's token (or even the team's own secret) gives no shortcut to compute any other round's token — you'd have to brute-force the hash, which isn't practical for a live event. This is **computed on demand, not stored per-round** — no token database to keep in sync, and the admin's QR-generation screen can always regenerate the correct code for any team/round pair just from `teams.secret`. (The exact hash algorithm doesn't need to match the React demo's — the demo uses a fast JS hash called `cyrb53` for the same purpose — only the *property* matters: one-way, and the round number never appears in recoverable form.)
 
 **Validating a scanned token** (this is the most important endpoint — get this right):
 
