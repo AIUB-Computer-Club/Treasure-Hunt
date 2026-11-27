@@ -13,6 +13,7 @@ const generateSecret = () => Math.random().toString(36).slice(2,8).toUpperCase()
 const tokenFor = (team, stage) => `${team.secret}-R${stage.id}`.toUpperCase();
 const riddleFor = (team, stage) => team.riddleOverrides?.[stage.id] ?? stage.riddle;
 const stagesFor = (stages, team) => stages.filter(s => !s.teamId || s.teamId === team.id);
+const nextStageFor = (stages, team) => stagesFor(stages, team).slice().sort((a,b)=>a.id-b.id).find(s => !team.completed.includes(s.id)) || null;
 const demoMembers = [
   { id: "T001-M1", name: "Ayesha Rahman", pin: "1001" },
   { id: "T001-M2", name: "Nafis Ahmed", pin: "1002" },
@@ -21,9 +22,9 @@ const demoMembers = [
   { id: "T001-M5", name: "Raisa Khan", pin: "1005" },
 ];
 const seedTeams = [
-  { id: "THT-001", name: "The Clue Crew", password: "team123", stage: 1, completed: [], members: demoMembers, riddleOverrides: {}, secret: generateSecret() },
-  { id: "THT-002", name: "Campus Explorers", password: "team123", stage: 1, completed: [], members: demoMembers.map((m,i)=>({...m,id:`T002-M${i+1}`})), riddleOverrides: {}, secret: generateSecret() },
-  { id: "THT-003", name: "The Brainy Bunch", password: "team123", stage: 1, completed: [], members: demoMembers.map((m,i)=>({...m,id:`T003-M${i+1}`})), riddleOverrides: {}, secret: generateSecret() },
+  { id: "THT-001", name: "The Clue Crew", password: "team123", completed: [], members: demoMembers, riddleOverrides: {}, secret: generateSecret() },
+  { id: "THT-002", name: "Campus Explorers", password: "team123", completed: [], members: demoMembers.map((m,i)=>({...m,id:`T002-M${i+1}`})), riddleOverrides: {}, secret: generateSecret() },
+  { id: "THT-003", name: "The Brainy Bunch", password: "team123", completed: [], members: demoMembers.map((m,i)=>({...m,id:`T003-M${i+1}`})), riddleOverrides: {}, secret: generateSecret() },
 ];
 const seed = () => ({ teams: seedTeams, stages: initialStages, penalties: {} });
 function readData() {
@@ -77,11 +78,9 @@ function App() {
     if (!stage) return { ok:false, message:"That QR code is not recognized." };
     if (owner.id !== currentTeam.id) return { ok:false, message:"This QR code belongs to another team." };
     if (currentTeam.completed.includes(stage.id)) return { ok:false, message:"Your team has already completed this checkpoint." };
-    if (stage.id !== currentTeam.stage) return { ok:false, message:"This is not your next checkpoint. Follow the riddles in order." };
-    const myStages = stagesFor(data.stages, currentTeam).map(s=>s.id).sort((a,b)=>a-b);
-    const idx = myStages.indexOf(stage.id);
-    const nextStageId = idx>=0 && idx+1<myStages.length ? myStages[idx+1] : (data.stages.length?Math.max(...data.stages.map(s=>s.id)):0)+1;
-    updateTeam(currentTeam.id, t => ({...t, completed:[...t.completed,stage.id], stage:nextStageId}));
+    const expectedNext = nextStageFor(data.stages, currentTeam);
+    if (!expectedNext || stage.id !== expectedNext.id) return { ok:false, message:"This is not your next checkpoint. Follow the riddles in order." };
+    updateTeam(currentTeam.id, t => ({...t, completed:[...t.completed,stage.id]}));
     return { ok:true, message:`Checkpoint ${stage.id} completed! +${stage.points} points.` };
   };
   const addStage = (stage) => {
@@ -109,7 +108,7 @@ function App() {
     if (data.teams.some(t=>t.id.toLowerCase()===id.toLowerCase())) return { ok:false, message:"That team ID already exists." };
     const memberCount = Math.max(1, Math.min(10, Number(team.memberCount)||5));
     const members = Array.from({length:memberCount},(_,i)=>({ id:`${id}-M${i+1}`, name:team.memberNames?.[i]?.trim() || `Member ${i+1}`, pin:String(Math.floor(1000+Math.random()*9000)) }));
-    const newTeam = { id, name: team.name.trim()||id, password: team.password.trim()||"team123", stage:1, completed:[], members, riddleOverrides:{}, secret: generateSecret() };
+    const newTeam = { id, name: team.name.trim()||id, password: team.password.trim()||"team123", completed:[], members, riddleOverrides:{}, secret: generateSecret() };
     setData(old => ({...old, teams:[...old.teams, newTeam]}));
     return { ok:true, team:newTeam };
   };
@@ -169,7 +168,7 @@ function Login({adminMode,setAdminMode,loginId,setLoginId,password,setPassword,l
 }
 function Dashboard({team,stages,score,setPage}) {
   if(!team) return <div className="panel">Team not found. Please log out and sign in again.</div>;
-  const total=stages.length, done=team.completed.length, next=stages.find(s=>s.id===team.stage);
+  const total=stages.length, done=team.completed.length, next=[...stages].sort((a,b)=>a.id-b.id).find(s=>!team.completed.includes(s.id));
   return <>
     <div className="page-intro"><div><span className="eyebrow">YOUR MISSION STARTS HERE</span><h1>Welcome, {team.name.split(" ")[0]} <span className="wave">✦</span></h1><p>Stay sharp, work together and follow every clue to the treasure.</p></div><div className="team-pill"><span className="team-icon">♟</span><div><small>YOUR TEAM</small><b>{team.id}</b></div></div></div>
     <div className="stat-grid"><Stat icon="⌖" label="Current stage" value={`${Math.min(done+1,total)} / ${total}`} detail="Keep moving forward"/><Stat icon="✓" label="Completed" value={`${done} / ${total}`} detail="Checkpoints cleared"/><Stat icon="♛" label="Your points" value={score} detail="Total earned points"/></div>
