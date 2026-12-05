@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Html5QrcodeScanner } from "html5-qrcode";
 import { QRCodeCanvas } from "qrcode.react";
 import { createVictoryProof } from "./core/crypto.js";
-import { scoreFor, processScan } from "./core/stateMachine.js";
+import { scoreFor, processScan, processFinalAnswer } from "./core/stateMachine.js";
 import { enqueueScan, flushQueue, loadQueue } from "./core/syncQueue.js";
 import { AdminPortal } from "./components/admin/AdminPortal.jsx";
 import { loadStore, saveStore } from "./core/adminStore.js";
@@ -280,6 +280,40 @@ function App() {
     setPassword("");
   };
 
+  useEffect(() => {
+    if (user?.role !== "team" || activeEvent?.gameClock?.status !== "idle") return;
+    const poll = setInterval(() => {
+      if (navigator.onLine) loadGameFromServer();
+    }, 4000);
+    return () => clearInterval(poll);
+  }, [user?.role, activeEvent?.gameClock?.status]);
+
+  const submitFinalAnswer = (answer) => {
+    if (!activeEvent || !currentTeam) return { ok: false, message: "Please log in again." };
+    const stages = playerStagesFor(activeEvent, currentTeam);
+    const result = processFinalAnswer({
+      answer,
+      team: currentTeam,
+      stages,
+    });
+    if (!result.ok) return result;
+
+    updateEventById(activeEvent.id, (ev) => ({
+      ...ev,
+      teams: (ev.teams || []).map((t) => (t.id === currentTeam.id ? result.updatedTeam : t)),
+    }));
+
+    if (result.scanRecord) {
+      enqueueScan(result.scanRecord);
+      setPendingSyncCount(loadQueue().filter((s) => !s.synced).length);
+    }
+
+    if (navigator.onLine) {
+      triggerSync();
+    }
+
+    return result;
+  };
   // Build player-facing stages from activeEvent missions + allocations + riddleBank
   const playerStagesFor = (ev, team) => {
     if (!ev) return [];
@@ -464,6 +498,8 @@ function App() {
               team={currentTeam}
               stages={playerStagesFor(activeEvent, currentTeam)}
               score={currentScoreFor(currentTeam)}
+              gameClock={activeEvent.gameClock}
+              submitFinalAnswer={submitFinalAnswer}
               setPage={setPage}
             />
           )}
@@ -576,13 +612,25 @@ function Login({ activeEvent, adminMode, setAdminMode, loginId, setLoginId, pass
   );
 }
 
-function Dashboard({ team, stages, score, setPage }) {
+function Dashboard({ team, stages, score, gameClock, submitFinalAnswer, setPage }) {
+  const [finalAnswer, setFinalAnswer] = useState("");
+  const [answerFeedback, setAnswerFeedback] = useState(null);
+
   if (!team) return <div className="panel">Team not found. Please log out and sign in again.</div>;
   const total = stages.length;
   const done = (team.completed || []).length;
   const next = stages.find((s) => !(team.completed || []).includes(s.id));
+  const isWaitingKickoff = gameClock?.status === "idle" && done === 0;
+  const isFinalMission = Boolean(next && total > 0 && stages[total - 1]?.id === next.id);
   const isFinished = total > 0 && done >= total;
-  const victoryProof = isFinished ? createVictoryProof(team, team.completed) : "";
+  const victoryProof = isFinished ? createVictoryProof(team, team.completed, team.finishedAt || Date.now()) : "";
+
+  const handleFinalSubmit = (e) => {
+    e.preventDefault();
+    const res = submitFinalAnswer(finalAnswer);
+    setAnswerFeedback(res);
+    if (res.ok) setFinalAnswer("");
+  };
 
   return (
     <>
@@ -612,27 +660,49 @@ function Dashboard({ team, stages, score, setPage }) {
           <div className="card-heading">
             <div>
               <span className="eyebrow">UP NEXT</span>
-              <h2>{next ? next.name : "Treasure completed!"}</h2>
+              <h2>{isWaitingKickoff ? "Waiting for Kickoff" : next ? next.name : "Treasure completed!"}</h2>
             </div>
-            <span className="clue-icon">✧</span>
+            <span className="clue-icon">{isWaitingKickoff ? "⏱" : "✧"}</span>
           </div>
-          {next ? (
+          {isWaitingKickoff ? (
+            <div className="riddle-text">
+              Your team is checked in! Mission 1 will unlock automatically here as soon as the organizers start the hunt.
+            </div>
+          ) : next ? (
             <>
               <div className="riddle-text">{team.riddleOverrides?.[next.id] ?? next.riddle}</div>
               <div className="clue-meta">
                 <span>♛ 1 point</span>
               </div>
-              <button className="primary-btn" onClick={() => setPage("scan")}>
-                Scan checkpoint QR <span>→</span>
-              </button>
+              {isFinalMission ? (
+                <form onSubmit={handleFinalSubmit}>
+                  <input
+                    className="token-input"
+                    value={finalAnswer}
+                    onChange={(e) => setFinalAnswer(e.target.value)}
+                    placeholder="Enter your final answer..."
+                    style={{ marginBottom: "10px" }}
+                  />
+                  <button className="primary-btn full-btn" type="submit" disabled={!finalAnswer.trim()}>
+                    Submit Final Answer <span>→</span>
+                  </button>
+                  {answerFeedback && !answerFeedback.ok && (
+                    <div className="scan-feedback bad">! {answerFeedback.message}</div>
+                  )}
+                </form>
+              ) : (
+                <button className="primary-btn" onClick={() => setPage("scan")}>
+                  Scan next checkpoint QR <span>→</span>
+                </button>
+              )}
             </>
           ) : (
             <div className="victory-card">
               <span>🏆</span>
               <h2>Treasure Hunt Complete!</h2>
-              <p>Show this Victory Proof QR code to the organizers at the Control Desk to lock your final standing.</p>
+              <p>Bring this device showing your Victory QR to the Finish Desk! (Auto-syncs when online, QR verifies offline too.)</p>
               <div className="victory-qr-wrap">
-                <QRCodeCanvas value={victoryProof} size={150} level="H" includeMargin />
+                <QRCodeCanvas value={victoryProof} size={160} level="H" includeMargin />
               </div>
               <div className="victory-note">
                 OFFICIAL FINISH CODE: {team.id} · {done}/{total} CLEARED

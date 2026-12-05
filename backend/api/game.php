@@ -32,7 +32,6 @@ $responseEvent = [
     ],
 ];
 
-// If logged in as a team, include their specific team data + assigned riddles (no answer keys!)
 $user = $_SESSION['user'] ?? null;
 if ($user && ($user['type'] ?? '') === 'team' && ($user['eventId'] ?? '') === $eid) {
     $tid = $user['teamId'];
@@ -45,23 +44,29 @@ if ($user && ($user['type'] ?? '') === 'team' && ($user['eventId'] ?? '') === $e
         $cStmt->execute([$eid, $tid]);
         $completed = array_map(fn($r) => (int)$r['mission_id'], $cStmt->fetchAll());
 
-        $aStmt = $pdo->prepare('
-            SELECT a.mission_id, r.id AS riddle_id, r.location, r.content
-            FROM team_allocations a
-            JOIN riddles r ON a.riddle_id = r.id AND a.event_id = r.event_id
-            WHERE a.event_id = ? AND a.team_id = ?
-        ');
-        $aStmt->execute([$eid, $tid]);
         $allocs = [];
         $riddleBankSafe = [];
-        foreach ($aStmt->fetchAll() as $row) {
-            $allocs[(int)$row['mission_id']] = $row['riddle_id'];
-            $riddleBankSafe[] = [
-                'id' => $row['riddle_id'],
-                'missionId' => (int)$row['mission_id'],
-                'location' => $row['location'],
-                'content' => $row['content'],
-            ];
+
+        // Only reveal Mission 1's riddle after the organizer starts the hunt (never before kickoff, and never future riddles/answers!)
+        if ($ev['clock_status'] !== 'idle' && !empty($missions)) {
+            $firstMissionId = $missions[0]['id'];
+            $aStmt = $pdo->prepare('
+                SELECT a.mission_id, r.id AS riddle_id, r.location, r.content
+                FROM team_allocations a
+                JOIN riddles r ON a.riddle_id = r.id AND a.event_id = r.event_id
+                WHERE a.event_id = ? AND a.team_id = ? AND a.mission_id = ?
+                LIMIT 1
+            ');
+            $aStmt->execute([$eid, $tid, $firstMissionId]);
+            if ($row = $aStmt->fetch()) {
+                $allocs[(int)$row['mission_id']] = $row['riddle_id'];
+                $riddleBankSafe[] = [
+                    'id' => $row['riddle_id'],
+                    'missionId' => (int)$row['mission_id'],
+                    'location' => $row['location'],
+                    'content' => $row['content'],
+                ];
+            }
         }
 
         $responseEvent['teams'] = [[

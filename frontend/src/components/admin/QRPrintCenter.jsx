@@ -1,6 +1,6 @@
 import React, { useState, useRef } from "react";
 import { QRCodeCanvas } from "qrcode.react";
-import { tokenFor, createChainedPayload } from "../../core/crypto.js";
+import { tokenFor, hashAnswer, createChainedPayload } from "../../core/crypto.js";
 import { computeAllocationFingerprint } from "../../core/adminStore.js";
 
 export function QRPrintCenter({ event, updateEvent, notify }) {
@@ -50,16 +50,21 @@ export function QRPrintCenter({ event, updateEvent, notify }) {
     window.print();
   };
 
+  // Physical QRs are needed for Missions 2..N (Mission 1 is delivered directly to the phone on kickoff)
+  const printableMissions = missions.slice(1);
+
   return (
     <div className="qr-print-container">
       <div className="page-intro no-print">
         <div>
           <span className="eyebrow">PHYSICAL ASSET GENERATION</span>
           <h1>QR Code Print Center</h1>
-          <p>Generate chained QR sheets branded for <b>{event.title}</b>. Edited teams are flagged for reprint.</p>
+          <p>
+            Prints physical QRs for <b>Mission 2 → {missions[missions.length - 1]?.name || "Final"}</b> (Mission 1 appears on phones at kickoff).
+          </p>
         </div>
         <div className="token-line">
-          <button className="primary-btn" onClick={handlePrintPage} disabled={teamsToRender.length === 0}>
+          <button className="primary-btn" onClick={handlePrintPage} disabled={teamsToRender.length === 0 || printableMissions.length === 0}>
             🖨️ Print Sheets ({teamsToRender.length} Team{teamsToRender.length === 1 ? "" : "s"})
           </button>
         </div>
@@ -96,7 +101,12 @@ export function QRPrintCenter({ event, updateEvent, notify }) {
         </div>
       </div>
 
-      {teamsToRender.length === 0 ? (
+      {printableMissions.length === 0 ? (
+        <div className="card empty-state-card">
+          <span>ℹ️</span>
+          <p>Add at least 2 missions to generate physical checkpoint QR codes (Mission 1 is shown on the phone at kickoff).</p>
+        </div>
+      ) : teamsToRender.length === 0 ? (
         <div className="card empty-state-card">
           <span>✓</span>
           <p>All teams are up to date — no pending or stale QR sheets.</p>
@@ -109,21 +119,22 @@ export function QRPrintCenter({ event, updateEvent, notify }) {
               {isStaleOrNew(team.id) && <span className="status-badge" style={{ background: "#fffbeb", color: "#b45309" }}>⚠️ Reprint Needed</span>}
             </div>
             <div className="printable-qr-grid">
-              {missions.map((m, idx) => {
+              {printableMissions.map((m, pIdx) => {
+                const prevMission = missions[pIdx]; // Mission whose solution points to this physical QR
+                const prevRiddleId = allocations[team.id]?.[prevMission.id];
+                const prevRiddle = riddleBank.find((r) => r.id === prevRiddleId);
+
                 const token = tokenFor(team, m);
                 const currentRiddleId = allocations[team.id]?.[m.id];
                 const currentRiddle = riddleBank.find((r) => r.id === currentRiddleId);
-
-                const nextMission = missions[idx + 1] || null;
-                const nextRiddleId = nextMission ? allocations[team.id]?.[nextMission.id] : null;
-                const nextRiddle = riddleBank.find((r) => r.id === nextRiddleId);
-                const nextClueText = nextRiddle?.content || "Sprint to the Finish Desk and report your secret word!";
+                const isFinalMission = pIdx === printableMissions.length - 1;
 
                 const chainedPayload = createChainedPayload({
                   teamId: team.id,
                   stageId: m.id,
                   token,
-                  nextRiddle: nextClueText,
+                  nextRiddle: currentRiddle?.content || `Solve ${m.name}`,
+                  answerHash: isFinalMission && currentRiddle?.answer ? hashAnswer(currentRiddle.answer, team.id) : "",
                 });
 
                 return (
@@ -134,12 +145,12 @@ export function QRPrintCenter({ event, updateEvent, notify }) {
                     </div>
 
                     <div className="print-card-body">
-                      <div className="print-mission-badge">{m.name.toUpperCase()}</div>
+                      <div className="print-mission-badge">QR FOR {m.name.toUpperCase()}</div>
                       <h2 className="print-location-name">
-                        {currentRiddle?.location || m.name}
+                        Place at: {prevRiddle?.location || prevMission.name}
                       </h2>
                       <small className="print-puzzle-title">
-                        Challenge: {currentRiddle?.title || m.name}
+                        Unlocks: {currentRiddle?.title || m.name} {isFinalMission ? "(Final Answer)" : ""}
                       </small>
 
                       <div className="print-qr-canvas-wrap">

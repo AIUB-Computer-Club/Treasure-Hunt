@@ -3,10 +3,11 @@ import {
   cyrb53,
   generateSecret,
   tokenFor,
+  hashAnswer,
   createChainedPayload,
   parseAndValidateScan,
-  signPayload,
   createVictoryProof,
+  verifyVictoryProof,
 } from "../../frontend/src/core/crypto.js";
 
 describe("Core Crypto Utilities", () => {
@@ -101,7 +102,7 @@ describe("Core Crypto Utilities", () => {
     expect(parsed.message).toContain("belongs to another team");
   });
 
-  it("generates valid Victory Proof for Control Desk verification", () => {
+  it("generates and verifies Victory Proof for Control Desk", () => {
     const team = { id: "THT-001", name: "Cyber Knights", secret: "SECRETAAAAA" };
     const completed = [1, 2, 3, 4, 5];
     const proof = createVictoryProof(team, completed, 1700000000);
@@ -110,5 +111,10 @@ describe("Core Crypto Utilities", () => {
     expect(data.teamId).toBe("THT-001");
     expect(data.stagesCount).toBe(5);
     expect(typeof data.proof).toBe("string");
+
+    const verified = verifyVictoryProof(proof, [team]);
+    expect(verified.ok).toBe(true);
+    expect(verified.teamId).toBe("THT-001");
+    expect(hashAnswer("Jarvis 5.0", "THT-001")).toBe(hashAnswer("  jarvis   5.0 ", "tht-001"));
   });
 });
