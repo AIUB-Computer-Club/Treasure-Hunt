@@ -1,11 +1,10 @@
-const CACHE_NAME = "jarvis5-hunt-v1";
+const CACHE_NAME = "acc-hunt-v2";
 const STATIC_ASSETS = [
   "/",
   "/index.html",
-  "/brand/jarvis-logo.jpg",
   "/brand/acc-logo.png",
   "/brand/aiub-logo.png",
-  "/manifest.webmanifest"
+  "/manifest.webmanifest",
 ];
 
 self.addEventListener("install", (event) => {
@@ -27,11 +26,28 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
-  // Never cache API sync requests
+  // Never cache API requests
   if (url.pathname.startsWith("/api/")) {
     return;
   }
 
+  // Network-first for HTML navigation so new deploys update immediately when online
+  if (event.request.mode === "navigate" || url.pathname === "/" || url.pathname === "/index.html") {
+    event.respondWith(
+      fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const copy = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return networkResponse;
+        })
+        .catch(() => caches.match("/index.html"))
+    );
+    return;
+  }
+
+  // Cache-first for hashed assets & images
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       if (cachedResponse) return cachedResponse;
@@ -48,11 +64,6 @@ self.addEventListener("fetch", (event) => {
           cache.put(event.request, responseToCache);
         });
         return networkResponse;
-      }).catch(() => {
-        // Offline fallback for navigation
-        if (event.request.mode === "navigate") {
-          return caches.match("/index.html");
-        }
       });
     })
   );
