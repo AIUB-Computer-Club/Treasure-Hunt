@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Html5QrcodeScanner } from "html5-qrcode";
 import { QRCodeCanvas } from "qrcode.react";
 import { createVictoryProof } from "./core/crypto.js";
@@ -33,14 +33,94 @@ function App() {
 
   const activeEvent = store.events.find((e) => e.id === store.activeEventId) || null;
   const editingEvent = store.events.find((e) => e.id === store.editingEventId) || activeEvent || store.events[0] || null;
+  const saveTimerRef = useRef(null);
+
+  const loadAdminFromServer = async () => {
+    try {
+      const res = await fetch("/api/admin.php?action=bootstrap");
+      if (!res.ok) return;
+      const body = await res.json();
+      if (body?.ok && Array.isArray(body.events)) {
+        setStore((prev) => ({
+          events: body.events,
+          activeEventId: body.activeEventId || null,
+          editingEventId:
+            body.events.some((e) => e.id === prev.editingEventId)
+              ? prev.editingEventId
+              : body.activeEventId || body.events[0]?.id || null,
+        }));
+      }
+    } catch {
+      // Offline: keep cached store
+    }
+  };
+
+  const loadGameFromServer = async () => {
+    try {
+      const res = await fetch("/api/game.php");
+      if (!res.ok) return;
+      const body = await res.json();
+      if (!body?.ok) return;
+      if (!body.activeEvent) {
+        setStore((prev) => ({
+          ...prev,
+          activeEventId: null,
+          events: prev.events.map((e) => (e.status === "active" ? { ...e, status: "archived" } : e)),
+        }));
+        return;
+      }
+      const srvEv = body.activeEvent;
+      setStore((prev) => {
+        const exists = prev.events.some((e) => e.id === srvEv.id);
+        const merged = exists
+          ? prev.events.map((e) => (e.id === srvEv.id ? { ...e, ...srvEv } : e))
+          : [...prev.events, srvEv];
+        return {
+          ...prev,
+          activeEventId: srvEv.id,
+          events: merged,
+        };
+      });
+    } catch {
+      // Offline: keep cached activeEvent
+    }
+  };
+
+  const scheduleSaveEvent = (ev) => {
+    if (!ev || user?.role !== "admin" || user?.adminRole !== "super") return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/admin.php?action=save-event", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ event: ev }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (res.ok && body?.ok && body.event) {
+          // Sync any newly assigned DB mission IDs back quietly
+          setStore((prev) => ({
+            ...prev,
+            events: prev.events.map((x) => (x.id === body.event.id ? body.event : x)),
+          }));
+        }
+      } catch {
+        // Ignore transient offline error
+      }
+    }, 500);
+  };
 
   const updateEventById = (eventId, updater) => {
-    setStore((prev) => ({
-      ...prev,
-      events: prev.events.map((ev) =>
-        ev.id === eventId ? (typeof updater === "function" ? updater(ev) : updater) : ev
-      ),
-    }));
+    setStore((prev) => {
+      let updatedEv = null;
+      const nextEvents = prev.events.map((ev) => {
+        if (ev.id !== eventId) return ev;
+        updatedEv = typeof updater === "function" ? updater(ev) : updater;
+        return updatedEv;
+      });
+      if (updatedEv) scheduleSaveEvent(updatedEv);
+      return { ...prev, events: nextEvents };
+    });
   };
 
   const notify = (message) => setToast(message);
@@ -66,14 +146,19 @@ function App() {
         if (me?.ok && me.user) {
           if (me.user.type === "admin") {
             setUser({ role: "admin", adminRole: me.user.role, username: me.user.username });
+            loadAdminFromServer();
           } else if (me.user.type === "team") {
             setUser({ role: "team", teamId: me.user.teamId });
+            loadGameFromServer();
           }
           return;
         }
       }
       const rt = localStorage.getItem("acc_refresh_token");
-      if (!rt) return;
+      if (!rt) {
+        loadGameFromServer();
+        return;
+      }
       const rfRes = await fetch("/api/auth.php?action=refresh", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -85,13 +170,16 @@ function App() {
           if (rf.refreshToken) localStorage.setItem("acc_refresh_token", rf.refreshToken);
           if (rf.user.type === "admin") {
             setUser({ role: "admin", adminRole: rf.user.role, username: rf.user.username });
+            loadAdminFromServer();
           } else if (rf.user.type === "team") {
             setUser({ role: "team", teamId: rf.user.teamId });
+            loadGameFromServer();
           }
         }
       } else if (rfRes.status === 401) {
         localStorage.removeItem("acc_refresh_token");
         setUser(null);
+        loadGameFromServer();
       }
     } catch {
       // Offline: keep remembered localStorage user until back online
@@ -141,6 +229,7 @@ function App() {
           setUser({ role: "admin", adminRole: body.user.role, username: body.user.username });
           setPage("admin");
           setPassword("");
+          loadAdminFromServer();
         } else {
           notify(body.error || "Incorrect admin credentials.");
         }
@@ -172,6 +261,7 @@ function App() {
         setUser({ role: "team", teamId: body.user.teamId });
         setPage("dashboard");
         setPassword("");
+        loadGameFromServer();
       } else {
         notify(body.error || "Team ID or password is incorrect.");
       }

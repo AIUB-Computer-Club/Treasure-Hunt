@@ -141,8 +141,15 @@ export function TeamsManager({ event, updateEvent, notify }) {
     notify("Teams & credentials CSV exported.");
   };
 
-  const handleUnbind = (teamId) => {
+  const handleUnbind = async (teamId) => {
     if (!window.confirm(`Unbind phone for team ${teamId}? This allows them to log in on a replacement device.`)) return;
+    try {
+      await fetch("/api/admin.php?action=unbind-device", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventId: event.id, teamId }),
+      });
+    } catch {}
     updateEvent((prev) => {
       const copy = { ...(prev.deviceBindings || {}) };
       delete copy[teamId];

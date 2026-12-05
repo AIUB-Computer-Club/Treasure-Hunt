@@ -26,7 +26,7 @@ export function FinishVerification({
   const expectedAnswer = finalRiddle?.answer?.trim().toUpperCase() || "FINISH";
   const currentVerification = verifiedFinishes[selectedTeamId];
 
-  const handleVerify = (e) => {
+  const handleVerify = async (e) => {
     e.preventDefault();
     if (!currentTeam) return;
 
@@ -46,6 +46,20 @@ export function FinishVerification({
       isCorrect: isMatch,
       verifiedAt: now,
     };
+
+    try {
+      await fetch("/api/admin.php?action=verify-finish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventId: event.id,
+          teamId: currentTeam.id,
+          secretWord: normalizedInput,
+          isCorrect: isMatch,
+          verifiedAt: now,
+        }),
+      });
+    } catch {}
 
     updateEvent((prev) => ({
       ...prev,

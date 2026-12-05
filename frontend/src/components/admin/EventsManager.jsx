@@ -34,7 +34,7 @@ export function EventsManager({
     }
   };
 
-  const handleCreateEvent = (e) => {
+  const handleCreateEvent = async (e) => {
     e.preventDefault();
     if (!form.title.trim()) return notify("Event title is required.");
 
@@ -48,12 +48,28 @@ export function EventsManager({
       riddleBank: source ? source.riddleBank.map((r) => ({ ...r })) : [],
     });
 
-    setStore((prev) => ({
-      ...prev,
-      events: [...prev.events, newEvent],
-      editingEventId: newEvent.id,
-    }));
-    notify(`Draft event "${newEvent.title}" created & opened for setup.`);
+    try {
+      const res = await fetch("/api/admin.php?action=save-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: newEvent }),
+      });
+      const body = await res.json().catch(() => ({}));
+      const saved = body?.ok && body.event ? body.event : newEvent;
+      setStore((prev) => ({
+        ...prev,
+        events: [...prev.events, saved],
+        editingEventId: saved.id,
+      }));
+      notify(`Draft event "${saved.title}" created & saved to database.`);
+    } catch {
+      setStore((prev) => ({
+        ...prev,
+        events: [...prev.events, newEvent],
+        editingEventId: newEvent.id,
+      }));
+      notify(`Draft event "${newEvent.title}" created locally.`);
+    }
     setShowCreateModal(false);
     setForm({ title: "", subtitle: "INTRA ACC CARNIVAL", logoDataUrl: "/brand/acc-logo.png", cloneFromId: "" });
   };
@@ -64,11 +80,18 @@ export function EventsManager({
     notify(`Now editing "${ev?.title}".`);
   };
 
-  const handleActivate = (eventId) => {
+  const handleActivate = async (eventId) => {
     if (activeEvent && activeEvent.gameClock?.status === "running") {
       notify("Cannot switch active event while a game clock is running! Pause or reset the clock first.");
       return;
     }
+    try {
+      await fetch("/api/admin.php?action=activate-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventId }),
+      });
+    } catch {}
     setStore((prev) => ({
       ...prev,
       activeEventId: eventId,
@@ -82,11 +105,14 @@ export function EventsManager({
     notify(`🟢 "${ev?.title}" is now the LIVE active event for contestants!`);
   };
 
-  const handleDeactivate = () => {
+  const handleDeactivate = async () => {
     if (activeEvent?.gameClock?.status === "running") {
       notify("Pause or reset the running game clock before deactivating.");
       return;
     }
+    try {
+      await fetch("/api/admin.php?action=deactivate-events", { method: "POST" });
+    } catch {}
     setStore((prev) => ({
       ...prev,
       activeEventId: null,
