@@ -14,11 +14,51 @@ if ($method === 'GET' && $action === 'events') {
     json_response(['ok' => true, 'events' => $events]);
 }
 
+if ($method === 'GET' && $action === 'admins') {
+    require_admin_role('super');
+    $admins = $pdo->query('SELECT id, username, role, created_at FROM admins ORDER BY id ASC')->fetchAll();
+    json_response(['ok' => true, 'admins' => $admins]);
+}
+
 if ($method !== 'POST') {
     json_response(['ok' => false, 'error' => 'Method not allowed.'], 405);
 }
 
 $input = json_input();
+
+if ($action === 'create-admin') {
+    require_admin_role('super');
+    $username = trim($input['username'] ?? '');
+    $password = (string) ($input['password'] ?? '');
+    $role = ($input['role'] ?? 'operator') === 'super' ? 'super' : 'operator';
+
+    if ($username === '' || strlen($password) < 6) {
+        json_response(['ok' => false, 'error' => 'Username and password (min 6 chars) are required.'], 400);
+    }
+
+    $hash = password_hash($password, PASSWORD_BCRYPT);
+    $stmt = $pdo->prepare('
+        INSERT INTO admins (username, password_hash, role)
+        VALUES (?, ?, ?)
+        ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), role = VALUES(role)
+    ');
+    $stmt->execute([$username, $hash, $role]);
+    json_response(['ok' => true]);
+}
+
+if ($action === 'delete-admin') {
+    $current = require_admin_role('super');
+    $id = (int) ($input['id'] ?? 0);
+    if ($id <= 0) {
+        json_response(['ok' => false, 'error' => 'Invalid admin ID.'], 400);
+    }
+    if ($id === (int) ($current['id'] ?? 0)) {
+        json_response(['ok' => false, 'error' => 'You cannot delete your own active account.'], 400);
+    }
+    $stmt = $pdo->prepare('DELETE FROM admins WHERE id = ?');
+    $stmt->execute([$id]);
+    json_response(['ok' => true]);
+}
 
 if ($action === 'verify-finish') {
     require_auth('admin'); // Allowed for both super and operator

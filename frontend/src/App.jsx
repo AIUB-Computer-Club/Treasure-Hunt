@@ -10,20 +10,20 @@ import { loadStore, saveStore } from "./core/adminStore.js";
 function App() {
   const [store, setStore] = useState(loadStore);
   const [user, setUser] = useState(() => {
-    try { return JSON.parse(sessionStorage.getItem("campusQuestUser")) || null; } catch { return null; }
+    try { return JSON.parse(localStorage.getItem("acc_auth_user")) || null; } catch { return null; }
   });
-  const [page, setPage] = useState("dashboard");
+  const [page, setPage] = useState(() => (user?.role === "admin" ? "admin" : "dashboard"));
   const [toast, setToast] = useState("");
-  const [loginId, setLoginId] = useState("THT-001");
-  const [password, setPassword] = useState("team123");
+  const [loginId, setLoginId] = useState("");
+  const [password, setPassword] = useState("");
   const [adminMode, setAdminMode] = useState(false);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
   const [pendingSyncCount, setPendingSyncCount] = useState(() => loadQueue().filter((s) => !s.synced).length);
 
   useEffect(() => saveStore(store), [store]);
   useEffect(() => {
-    if (user) sessionStorage.setItem("campusQuestUser", JSON.stringify(user));
-    else sessionStorage.removeItem("campusQuestUser");
+    if (user) localStorage.setItem("acc_auth_user", JSON.stringify(user));
+    else localStorage.removeItem("acc_auth_user");
   }, [user]);
   useEffect(() => {
     if (!toast) return;
@@ -58,8 +58,52 @@ function App() {
     }
   };
 
+  const refreshSession = async () => {
+    try {
+      const meRes = await fetch("/api/auth.php?action=me");
+      if (meRes.ok) {
+        const me = await meRes.json();
+        if (me?.ok && me.user) {
+          if (me.user.type === "admin") {
+            setUser({ role: "admin", adminRole: me.user.role, username: me.user.username });
+          } else if (me.user.type === "team") {
+            setUser({ role: "team", teamId: me.user.teamId });
+          }
+          return;
+        }
+      }
+      const rt = localStorage.getItem("acc_refresh_token");
+      if (!rt) return;
+      const rfRes = await fetch("/api/auth.php?action=refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: rt }),
+      });
+      if (rfRes.ok) {
+        const rf = await rfRes.json();
+        if (rf?.ok && rf.user) {
+          if (rf.refreshToken) localStorage.setItem("acc_refresh_token", rf.refreshToken);
+          if (rf.user.type === "admin") {
+            setUser({ role: "admin", adminRole: rf.user.role, username: rf.user.username });
+          } else if (rf.user.type === "team") {
+            setUser({ role: "team", teamId: rf.user.teamId });
+          }
+        }
+      } else if (rfRes.status === 401) {
+        localStorage.removeItem("acc_refresh_token");
+        setUser(null);
+      }
+    } catch {
+      // Offline: keep remembered localStorage user until back online
+    }
+  };
+
   useEffect(() => {
-    const handleOnline = () => { setIsOnline(true); triggerSync(); };
+    refreshSession();
+  }, []);
+
+  useEffect(() => {
+    const handleOnline = () => { setIsOnline(true); refreshSession(); triggerSync(); };
     const handleOffline = () => { setIsOnline(false); };
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
@@ -73,33 +117,77 @@ function App() {
 
   const currentTeam = activeEvent?.teams?.find((t) => t.id === user?.teamId) || null;
 
-  const login = (event) => {
+  const getDeviceId = () => {
+    let id = localStorage.getItem("acc_device_uuid");
+    if (!id) {
+      id = `DEV-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+      localStorage.setItem("acc_device_uuid", id);
+    }
+    return id;
+  };
+
+  const login = async (event) => {
     event.preventDefault();
     if (adminMode) {
-      if (loginId === "admin" && password === "admin12345") {
-        setUser({ role: "admin" });
-        setPage("admin");
-      } else {
-        notify("Incorrect admin credentials.");
+      try {
+        const res = await fetch("/api/auth.php?action=admin-login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: loginId.trim(), password }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (res.ok && body.ok) {
+          if (body.refreshToken) localStorage.setItem("acc_refresh_token", body.refreshToken);
+          setUser({ role: "admin", adminRole: body.user.role, username: body.user.username });
+          setPage("admin");
+          setPassword("");
+        } else {
+          notify(body.error || "Incorrect admin credentials.");
+        }
+      } catch {
+        notify("Cannot reach authentication server (/api/auth.php).");
       }
       return;
     }
+
     if (!activeEvent) {
       notify("No active Treasure Hunt right now.");
       return;
     }
-    const team = (activeEvent.teams || []).find(
-      (t) => t.id.toLowerCase() === loginId.trim().toLowerCase() && t.password === password
-    );
-    if (!team) return notify("Team ID or password is incorrect.");
-    setUser({ role: "team", teamId: team.id });
-    setPage("dashboard");
+
+    try {
+      const res = await fetch("/api/auth.php?action=team-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          teamId: loginId.trim(),
+          password,
+          deviceId: getDeviceId(),
+          deviceModel: navigator.platform || "Mobile Browser",
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body.ok) {
+        if (body.refreshToken) localStorage.setItem("acc_refresh_token", body.refreshToken);
+        setUser({ role: "team", teamId: body.user.teamId });
+        setPage("dashboard");
+        setPassword("");
+      } else {
+        notify(body.error || "Team ID or password is incorrect.");
+      }
+    } catch {
+      notify("Cannot reach authentication server (/api/auth.php).");
+    }
   };
 
   const logout = () => {
+    fetch("/api/auth.php?action=logout", { method: "POST" }).catch(() => {});
+    localStorage.removeItem("acc_refresh_token");
     setUser(null);
     setPage("dashboard");
     setAdminMode(false);
+    setLoginId("");
+    setPassword("");
   };
 
   // Build player-facing stages from activeEvent missions + allocations + riddleBank
@@ -258,6 +346,7 @@ function App() {
               <Leaderboard teams={leaderboard} scoreFor={currentScoreFor} missions={editingEvent?.missions || []} />
             ) : (
               <AdminPortal
+                user={user}
                 store={store}
                 setStore={setStore}
                 editingEvent={editingEvent}
@@ -360,7 +449,8 @@ function Login({ activeEvent, adminMode, setAdminMode, loginId, setLoginId, pass
               <input
                 value={loginId}
                 onChange={(e) => setLoginId(e.target.value)}
-                placeholder={adminMode ? "admin" : "e.g. THT-001"}
+                placeholder={adminMode ? "Enter organizer username" : "e.g. THT-001"}
+                autoComplete="username"
               />
               <label>Password</label>
               <input
@@ -368,6 +458,7 @@ function Login({ activeEvent, adminMode, setAdminMode, loginId, setLoginId, pass
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter password"
+                autoComplete="current-password"
               />
               <button className="primary-btn full-btn">
                 {adminMode ? "Sign in as organizer" : "Enter the game"} <span>→</span>
@@ -379,16 +470,12 @@ function Login({ activeEvent, adminMode, setAdminMode, loginId, setLoginId, pass
               <p>Waiting for organizers to activate the next Treasure Hunt event.</p>
             </div>
           )}
-          <div className="demo-credentials">
-            <b>DEMO CREDENTIALS</b>
-            <p>{adminMode ? "Username: admin · Password: admin12345" : "Team: THT-001 · Password: team123"}</p>
-          </div>
           <button
             className="text-button"
             onClick={() => {
               setAdminMode(!adminMode);
-              setLoginId(adminMode ? "THT-001" : "admin");
-              setPassword(adminMode ? "team123" : "admin12345");
+              setLoginId("");
+              setPassword("");
             }}
           >
             {adminMode ? "← Back to team login" : "Organizer? Sign in here"}

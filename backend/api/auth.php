@@ -40,7 +40,8 @@ if ($action === 'admin-login') {
         'username' => $admin['username'],
         'role' => $admin['role'],
     ];
-    json_response(['ok' => true, 'user' => $_SESSION['user']]);
+    $refreshToken = sign_auth_token($_SESSION['user'], 7 * 24 * 3600);
+    json_response(['ok' => true, 'user' => $_SESSION['user'], 'refreshToken' => $refreshToken]);
 }
 
 if ($action === 'team-login') {
@@ -82,7 +83,20 @@ if ($action === 'team-login') {
         'teamId' => $team['id'],
         'teamName' => $team['name'],
     ];
-    json_response(['ok' => true, 'user' => $_SESSION['user']]);
+    $refreshToken = sign_auth_token($_SESSION['user'], 24 * 3600);
+    json_response(['ok' => true, 'user' => $_SESSION['user'], 'refreshToken' => $refreshToken]);
+}
+
+if ($action === 'refresh') {
+    $refreshToken = trim($input['refreshToken'] ?? '');
+    $payload = $refreshToken !== '' ? verify_auth_token($refreshToken) : null;
+    if (!$payload) {
+        json_response(['ok' => false, 'error' => 'Invalid or expired refresh token.'], 401);
+    }
+    unset($payload['exp']);
+    $_SESSION['user'] = $payload;
+    $newRefresh = sign_auth_token($payload, ($payload['type'] ?? '') === 'admin' ? 7 * 24 * 3600 : 24 * 3600);
+    json_response(['ok' => true, 'user' => $payload, 'refreshToken' => $newRefresh]);
 }
 
 if ($action === 'logout') {

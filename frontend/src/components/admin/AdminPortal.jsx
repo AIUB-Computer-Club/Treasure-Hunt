@@ -7,17 +7,22 @@ import { AllocationMatrix } from "./AllocationMatrix.jsx";
 import { TeamsManager } from "./TeamsManager.jsx";
 import { QRPrintCenter } from "./QRPrintCenter.jsx";
 import { EventsManager } from "./EventsManager.jsx";
+import { OrganizersManager } from "./OrganizersManager.jsx";
 
 export function AdminPortal({
+  user,
   store,
   setStore,
   editingEvent,
   updateEditingEvent,
   notify,
 }) {
+  const realAdminRole = user?.adminRole === "operator" ? "operator" : "super";
   const [activeTab, setActiveTab] = useState("radar");
-  const [adminRole, setAdminRole] = useState("super"); // 'super' | 'operator'
+  const [adminRole, setAdminRole] = useState(realAdminRole);
   const [targetVerifyTeamId, setTargetVerifyTeamId] = useState("");
+
+  const effectiveRole = realAdminRole === "operator" ? "operator" : adminRole;
 
   const handleSelectForVerification = (teamId) => {
     setTargetVerifyTeamId(teamId);
@@ -37,7 +42,8 @@ export function AdminPortal({
       <AdminHeader
         event={editingEvent}
         updateEvent={updateEditingEvent}
-        adminRole={adminRole}
+        adminRole={effectiveRole}
+        realAdminRole={realAdminRole}
         setAdminRole={setAdminRole}
         notify={notify}
       />
@@ -50,7 +56,7 @@ export function AdminPortal({
           <span>🏁</span> Finish Desk
         </button>
 
-        {adminRole === "super" && (
+        {effectiveRole === "super" && (
           <>
             <button className={`tab-pill ${activeTab === "riddles" ? "active" : ""}`} onClick={() => setActiveTab("riddles")}>
               <span>🧩</span> Missions & Riddles
@@ -66,6 +72,9 @@ export function AdminPortal({
             </button>
             <button className={`tab-pill ${activeTab === "events" ? "active" : ""}`} onClick={() => setActiveTab("events")}>
               <span>📅</span> Events
+            </button>
+            <button className={`tab-pill ${activeTab === "organizers" ? "active" : ""}`} onClick={() => setActiveTab("organizers")}>
+              <span>🔑</span> Organizers
             </button>
           </>
         )}
@@ -85,24 +94,28 @@ export function AdminPortal({
           />
         )}
 
-        {activeTab === "riddles" && adminRole === "super" && (
+        {activeTab === "riddles" && effectiveRole === "super" && (
           <RiddleBank event={editingEvent} updateEvent={updateEditingEvent} notify={notify} />
         )}
 
-        {activeTab === "matrix" && adminRole === "super" && (
+        {activeTab === "matrix" && effectiveRole === "super" && (
           <AllocationMatrix event={editingEvent} updateEvent={updateEditingEvent} notify={notify} />
         )}
 
-        {activeTab === "teams" && adminRole === "super" && (
+        {activeTab === "teams" && effectiveRole === "super" && (
           <TeamsManager event={editingEvent} updateEvent={updateEditingEvent} notify={notify} />
         )}
 
-        {activeTab === "print" && adminRole === "super" && (
+        {activeTab === "print" && effectiveRole === "super" && (
           <QRPrintCenter event={editingEvent} updateEvent={updateEditingEvent} notify={notify} />
         )}
 
-        {activeTab === "events" && adminRole === "super" && (
+        {activeTab === "events" && effectiveRole === "super" && (
           <EventsManager store={store} setStore={setStore} editingEvent={editingEvent} notify={notify} />
+        )}
+
+        {activeTab === "organizers" && effectiveRole === "super" && (
+          <OrganizersManager currentUsername={user?.username} notify={notify} />
         )}
       </div>
     </div>

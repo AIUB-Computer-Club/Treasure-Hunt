@@ -4,6 +4,7 @@ export function AdminHeader({
   event,
   updateEvent,
   adminRole,
+  realAdminRole = "super",
   setAdminRole,
   notify,
 }) {
@@ -89,20 +90,26 @@ export function AdminHeader({
   return (
     <div className="admin-banner-card">
       <div className="admin-banner-left">
-        <div className="role-selector-pill">
-          <button
-            className={`role-btn ${adminRole === "super" ? "active" : ""}`}
-            onClick={() => setAdminRole("super")}
-          >
-            ⚡ Super Admin
-          </button>
-          <button
-            className={`role-btn ${adminRole === "operator" ? "active" : ""}`}
-            onClick={() => setAdminRole("operator")}
-          >
+        {realAdminRole === "super" ? (
+          <div className="role-selector-pill">
+            <button
+              className={`role-btn ${adminRole === "super" ? "active" : ""}`}
+              onClick={() => setAdminRole("super")}
+            >
+              ⚡ Super Admin
+            </button>
+            <button
+              className={`role-btn ${adminRole === "operator" ? "active" : ""}`}
+              onClick={() => setAdminRole("operator")}
+            >
+              📋 Desk Operator
+            </button>
+          </div>
+        ) : (
+          <span className="status-badge" style={{ background: "#241a12", color: "#fdc713", padding: "8px 12px" }}>
             📋 Desk Operator
-          </button>
-        </div>
+          </span>
+        )}
         <div className="admin-status-text">
           <strong>Treasure Hunt Dashboard</strong>
           <span>
