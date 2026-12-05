@@ -1,0 +1,665 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Html5QrcodeScanner } from "html5-qrcode";
+import { QRCodeCanvas } from "qrcode.react";
+import { createVictoryProof } from "./core/crypto.js";
+import { scoreFor, processScan } from "./core/stateMachine.js";
+import { enqueueScan, flushQueue, loadQueue } from "./core/syncQueue.js";
+import { AdminPortal } from "./components/admin/AdminPortal.jsx";
+import { loadStore, saveStore } from "./core/adminStore.js";
+
+function App() {
+  const [store, setStore] = useState(loadStore);
+  const [user, setUser] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem("campusQuestUser")) || null; } catch { return null; }
+  });
+  const [page, setPage] = useState("dashboard");
+  const [toast, setToast] = useState("");
+  const [loginId, setLoginId] = useState("THT-001");
+  const [password, setPassword] = useState("team123");
+  const [adminMode, setAdminMode] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
+  const [pendingSyncCount, setPendingSyncCount] = useState(() => loadQueue().filter((s) => !s.synced).length);
+
+  useEffect(() => saveStore(store), [store]);
+  useEffect(() => {
+    if (user) sessionStorage.setItem("campusQuestUser", JSON.stringify(user));
+    else sessionStorage.removeItem("campusQuestUser");
+  }, [user]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(""), 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const activeEvent = store.events.find((e) => e.id === store.activeEventId) || null;
+  const editingEvent = store.events.find((e) => e.id === store.editingEventId) || activeEvent || store.events[0] || null;
+
+  const updateEventById = (eventId, updater) => {
+    setStore((prev) => ({
+      ...prev,
+      events: prev.events.map((ev) =>
+        ev.id === eventId ? (typeof updater === "function" ? updater(ev) : updater) : ev
+      ),
+    }));
+  };
+
+  const notify = (message) => setToast(message);
+
+  // Background Opportunistic Sync
+  const triggerSync = async () => {
+    if (!navigator.onLine) {
+      notify("Offline: Scans are saved safely on this device.");
+      return;
+    }
+    const res = await flushQueue("/api/sync.php");
+    setPendingSyncCount(loadQueue().filter((s) => !s.synced).length);
+    if (res.count > 0) {
+      notify(`Synced ${res.count} checkpoint(s) with leaderboard.`);
+    }
+  };
+
+  useEffect(() => {
+    const handleOnline = () => { setIsOnline(true); triggerSync(); };
+    const handleOffline = () => { setIsOnline(false); };
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    const interval = setInterval(() => { if (navigator.onLine) triggerSync(); }, 25000);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+      clearInterval(interval);
+    };
+  }, []);
+
+  const currentTeam = activeEvent?.teams?.find((t) => t.id === user?.teamId) || null;
+
+  const login = (event) => {
+    event.preventDefault();
+    if (adminMode) {
+      if (loginId === "admin" && password === "admin12345") {
+        setUser({ role: "admin" });
+        setPage("admin");
+      } else {
+        notify("Incorrect admin credentials.");
+      }
+      return;
+    }
+    if (!activeEvent) {
+      notify("No active Treasure Hunt right now.");
+      return;
+    }
+    const team = (activeEvent.teams || []).find(
+      (t) => t.id.toLowerCase() === loginId.trim().toLowerCase() && t.password === password
+    );
+    if (!team) return notify("Team ID or password is incorrect.");
+    setUser({ role: "team", teamId: team.id });
+    setPage("dashboard");
+  };
+
+  const logout = () => {
+    setUser(null);
+    setPage("dashboard");
+    setAdminMode(false);
+  };
+
+  // Build player-facing stages from activeEvent missions + allocations + riddleBank
+  const playerStagesFor = (ev, team) => {
+    if (!ev) return [];
+    const missions = ev.missions || [];
+    const bank = ev.riddleBank || [];
+    const teamAllocs = team ? ev.allocations?.[team.id] || {} : {};
+    return missions.map((m) => {
+      const ridId = teamAllocs[m.id];
+      const riddleObj = bank.find((r) => r.id === ridId);
+      return {
+        id: m.id,
+        name: m.name,
+        location: riddleObj?.location || m.name,
+        riddle: riddleObj?.content || `Complete ${m.name} by scanning the checkpoint QR code.`,
+      };
+    });
+  };
+
+  const completeStage = (scannedToken) => {
+    if (!activeEvent || !currentTeam) return { ok: false, message: "Please log in again." };
+    const stages = playerStagesFor(activeEvent, currentTeam);
+    const result = processScan({
+      rawInput: scannedToken,
+      team: currentTeam,
+      stages,
+      allTeams: activeEvent.teams || [],
+    });
+
+    if (!result.ok) return result;
+
+    updateEventById(activeEvent.id, (ev) => ({
+      ...ev,
+      teams: (ev.teams || []).map((t) => (t.id === currentTeam.id ? result.updatedTeam : t)),
+    }));
+
+    if (result.scanRecord) {
+      enqueueScan(result.scanRecord);
+      setPendingSyncCount(loadQueue().filter((s) => !s.synced).length);
+    }
+
+    if (navigator.onLine) {
+      triggerSync();
+    }
+
+    return result;
+  };
+
+  const leaderboardEvent = user?.role === "admin" ? editingEvent : activeEvent;
+  const currentScoreFor = (team) =>
+    scoreFor(team, leaderboardEvent?.missions || [], leaderboardEvent?.penalties || {});
+  const leaderboard = useMemo(() => {
+    const teams = leaderboardEvent?.teams || [];
+    return [...teams].sort(
+      (a, b) => currentScoreFor(b) - currentScoreFor(a) || (b.completed?.length || 0) - (a.completed?.length || 0)
+    );
+  }, [leaderboardEvent]);
+
+  if (!user) {
+    return (
+      <Login
+        activeEvent={activeEvent}
+        adminMode={adminMode}
+        setAdminMode={setAdminMode}
+        loginId={loginId}
+        setLoginId={setLoginId}
+        password={password}
+        setPassword={setPassword}
+        login={login}
+        toast={toast}
+      />
+    );
+  }
+
+  const isAdmin = user.role === "admin";
+  const brandTitle = isAdmin ? "Treasure Hunt" : activeEvent?.title || "Treasure Hunt";
+  const brandSubtitle = isAdmin ? "ACC ORGANIZER" : activeEvent?.subtitle || "AIUB COMPUTER CLUB";
+  const brandLogo = isAdmin ? "/brand/acc-logo.png" : activeEvent?.logoDataUrl || "/brand/acc-logo.png";
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark">
+            <img src={brandLogo} alt={brandTitle} />
+          </div>
+          <div>
+            <b>{brandTitle}</b>
+            <small>{brandSubtitle}</small>
+          </div>
+        </div>
+        <div className="side-label">{isAdmin ? "ORGANIZER" : "PLAYER MENU"}</div>
+        {isAdmin ? (
+          <>
+            <SideButton active={page === "admin"} onClick={() => setPage("admin")} icon="⚡">
+              Dashboard
+            </SideButton>
+            <SideButton active={page === "leaderboard"} onClick={() => setPage("leaderboard")} icon="♛">
+              Leaderboard
+            </SideButton>
+          </>
+        ) : (
+          <>
+            <SideButton active={page === "dashboard"} onClick={() => setPage("dashboard")} icon="⌂">
+              Dashboard
+            </SideButton>
+            <SideButton active={page === "scan"} onClick={() => setPage("scan")} icon="▦">
+              Scan QR code
+            </SideButton>
+            <SideButton active={page === "leaderboard"} onClick={() => setPage("leaderboard")} icon="♛">
+              Leaderboard
+            </SideButton>
+          </>
+        )}
+        <div className="sidebar-bottom">
+          <div className="help-card">
+            <span>✦</span>
+            <b>Need a hint?</b>
+            <small>Visit the event control desk for help.</small>
+          </div>
+          <button className="nav-item logout" onClick={logout}>
+            <span>↪</span> Log out
+          </button>
+        </div>
+      </aside>
+      <main className="main-area">
+        <header className="topbar">
+          <div className="mobile-brand">
+            <img src={brandLogo} alt="" style={{ height: "18px", verticalAlign: "middle", marginRight: "6px" }} />
+            <b>{brandTitle}</b>
+          </div>
+          <div className="event-label">
+            <span className="live-dot"></span> {activeEvent ? "EVENT IN PROGRESS" : "STANDBY"}
+          </div>
+          <button
+            className={`sync-pill ${isOnline ? (pendingSyncCount > 0 ? "syncing" : "online") : "offline"}`}
+            onClick={triggerSync}
+            title="Click to sync offline scans with leaderboard"
+          >
+            <span className="dot"></span>
+            {isOnline ? (pendingSyncCount > 0 ? `Syncing (${pendingSyncCount})` : "Live (Synced)") : `Offline (${pendingSyncCount} saved)`}
+          </button>
+          <div className="profile">
+            <div className="avatar">{isAdmin ? "A" : currentTeam?.name?.[0] || "T"}</div>
+            <div>
+              <b>{isAdmin ? "Organizer" : currentTeam?.name || "Guest"}</b>
+              <small>{isAdmin ? "Admin account" : currentTeam?.id || ""}</small>
+            </div>
+          </div>
+          <button className="topbar-logout" onClick={logout} title="Log out">↪</button>
+        </header>
+        <div className="content">
+          {isAdmin ? (
+            page === "leaderboard" ? (
+              <Leaderboard teams={leaderboard} scoreFor={currentScoreFor} missions={editingEvent?.missions || []} />
+            ) : (
+              <AdminPortal
+                store={store}
+                setStore={setStore}
+                editingEvent={editingEvent}
+                updateEditingEvent={(updater) => editingEvent && updateEventById(editingEvent.id, updater)}
+                notify={notify}
+              />
+            )
+          ) : !activeEvent ? (
+            <div className="card empty-state-card">
+              <span>⏳</span>
+              <h2>No Active Treasure Hunt</h2>
+              <p>There is no active event right now. Please check back with the ACC Control Desk.</p>
+            </div>
+          ) : page === "scan" ? (
+            <Scanner
+              stages={playerStagesFor(activeEvent, currentTeam)}
+              currentTeam={currentTeam}
+              completeStage={completeStage}
+              setPage={setPage}
+            />
+          ) : page === "leaderboard" ? (
+            <Leaderboard teams={leaderboard} scoreFor={currentScoreFor} missions={activeEvent.missions || []} />
+          ) : (
+            <Dashboard
+              team={currentTeam}
+              stages={playerStagesFor(activeEvent, currentTeam)}
+              score={currentScoreFor(currentTeam)}
+              setPage={setPage}
+            />
+          )}
+        </div>
+        {toast && <div className="toast">{toast}</div>}
+      </main>
+    </div>
+  );
+}
+
+function SideButton({ active, onClick, icon, children }) {
+  return (
+    <button className={`nav-item ${active ? "active" : ""}`} onClick={onClick}>
+      <span>{icon}</span>
+      {children}
+    </button>
+  );
+}
+
+function Login({ activeEvent, adminMode, setAdminMode, loginId, setLoginId, password, setPassword, login, toast }) {
+  const eventLogo = activeEvent?.logoDataUrl || "/brand/acc-logo.png";
+  const eventTitle = activeEvent?.title || "Treasure Hunt";
+  const missionCount = activeEvent?.missions?.length || 0;
+
+  return (
+    <div className="login-screen">
+      <div className="login-left">
+        <div className="login-logos">
+          <img src="/brand/aiub-logo.png" alt="AIUB logo" />
+          <span></span>
+          <img src="/brand/acc-logo.png" alt="AIUB Computer Club logo" />
+        </div>
+        <div className="login-copy">
+          {activeEvent && (
+            <div style={{ background: "#fff", display: "table", padding: "7px 12px", borderRadius: "12px", marginBottom: "8px" }}>
+              <img src={eventLogo} alt={eventTitle} className="jarvis-badge-logo" />
+            </div>
+          )}
+          <span className="eyebrow light">{activeEvent ? eventTitle.toUpperCase() : "AIUB COMPUTER CLUB"}</span>
+          <h1>
+            Think fast.
+            <br />
+            <em>Find the treasure.</em>
+          </h1>
+          <p>Follow the clues, explore your campus and work together to reach the final checkpoint.</p>
+          <div className="login-features">
+            <span><i>✦</i>{missionCount ? `${missionCount} missions` : "Campus hunt"}</span>
+            <span><i>♟</i>Team challenge</span>
+            <span><i>♛</i>Live leaderboard</span>
+          </div>
+        </div>
+        <div className="login-footer">
+          <img src="/brand/acc-logo.png" alt="" /> Organized by AIUB Computer Club
+        </div>
+      </div>
+      <div className="login-right">
+        <div className="login-form-wrap">
+          <div className="form-top">
+            <span className="eyebrow">WELCOME BACK</span>
+            <h2>{adminMode ? "Organizer login" : "Team login"}</h2>
+            <p>
+              {adminMode
+                ? "Sign in to manage events, missions, participants and live race progress."
+                : activeEvent
+                ? `Enter your team credentials for ${eventTitle}.`
+                : "No active Treasure Hunt right now. Organizers can sign in below."}
+            </p>
+          </div>
+          {toast && <div className="inline-toast">{toast}</div>}
+          {(adminMode || activeEvent) ? (
+            <form onSubmit={login}>
+              <label>{adminMode ? "Username" : "Team ID"}</label>
+              <input
+                value={loginId}
+                onChange={(e) => setLoginId(e.target.value)}
+                placeholder={adminMode ? "admin" : "e.g. THT-001"}
+              />
+              <label>Password</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+              />
+              <button className="primary-btn full-btn">
+                {adminMode ? "Sign in as organizer" : "Enter the game"} <span>→</span>
+              </button>
+            </form>
+          ) : (
+            <div className="demo-credentials">
+              <b>STANDBY</b>
+              <p>Waiting for organizers to activate the next Treasure Hunt event.</p>
+            </div>
+          )}
+          <div className="demo-credentials">
+            <b>DEMO CREDENTIALS</b>
+            <p>{adminMode ? "Username: admin · Password: admin12345" : "Team: THT-001 · Password: team123"}</p>
+          </div>
+          <button
+            className="text-button"
+            onClick={() => {
+              setAdminMode(!adminMode);
+              setLoginId(adminMode ? "THT-001" : "admin");
+              setPassword(adminMode ? "team123" : "admin12345");
+            }}
+          >
+            {adminMode ? "← Back to team login" : "Organizer? Sign in here"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Dashboard({ team, stages, score, setPage }) {
+  if (!team) return <div className="panel">Team not found. Please log out and sign in again.</div>;
+  const total = stages.length;
+  const done = (team.completed || []).length;
+  const next = stages.find((s) => !(team.completed || []).includes(s.id));
+  const isFinished = total > 0 && done >= total;
+  const victoryProof = isFinished ? createVictoryProof(team, team.completed) : "";
+
+  return (
+    <>
+      <div className="page-intro">
+        <div>
+          <span className="eyebrow">YOUR MISSION STARTS HERE</span>
+          <h1>
+            Welcome, {team.name.split(" ")[0]} <span className="wave">✦</span>
+          </h1>
+          <p>Stay sharp, work together and follow every clue to the treasure.</p>
+        </div>
+        <div className="team-pill">
+          <span className="team-icon">♟</span>
+          <div>
+            <small>YOUR TEAM</small>
+            <b>{team.id}</b>
+          </div>
+        </div>
+      </div>
+      <div className="stat-grid">
+        <Stat icon="⌖" label="Current mission" value={`${Math.min(done + 1, total)} / ${total}`} detail="Keep moving forward" />
+        <Stat icon="✓" label="Completed" value={`${done} / ${total}`} detail="Missions cleared" />
+        <Stat icon="♛" label="Your points" value={score} detail="1 point per mission" />
+      </div>
+      <div className="dashboard-grid">
+        <section className="card next-card">
+          <div className="card-heading">
+            <div>
+              <span className="eyebrow">UP NEXT</span>
+              <h2>{next ? next.name : "Treasure completed!"}</h2>
+            </div>
+            <span className="clue-icon">✧</span>
+          </div>
+          {next ? (
+            <>
+              <div className="riddle-text">{team.riddleOverrides?.[next.id] ?? next.riddle}</div>
+              <div className="clue-meta">
+                <span>♛ 1 point</span>
+              </div>
+              <button className="primary-btn" onClick={() => setPage("scan")}>
+                Scan checkpoint QR <span>→</span>
+              </button>
+            </>
+          ) : (
+            <div className="victory-card">
+              <span>🏆</span>
+              <h2>Treasure Hunt Complete!</h2>
+              <p>Show this Victory Proof QR code to the organizers at the Control Desk to lock your final standing.</p>
+              <div className="victory-qr-wrap">
+                <QRCodeCanvas value={victoryProof} size={150} level="H" includeMargin />
+              </div>
+              <div className="victory-note">
+                OFFICIAL FINISH CODE: {team.id} · {done}/{total} CLEARED
+              </div>
+            </div>
+          )}
+        </section>
+        <section className="card team-card">
+          <div className="card-heading">
+            <div>
+              <span className="eyebrow">THE CREW</span>
+              <h2>Your team members</h2>
+            </div>
+            <span className="count-pill">{String((team.members || []).length).padStart(2, "0")} MEMBERS</span>
+          </div>
+          <div className="member-list">
+            {(team.members || []).map((m, i) => (
+              <div className="member-row" key={m.id}>
+                <div className={`member-avatar color-${(i % 5) + 1}`}>
+                  {m.name.split(" ").map((x) => x[0]).join("").slice(0, 2)}
+                </div>
+                <div className="member-info">
+                  <b>{m.name}</b>
+                  <small>{m.id}</small>
+                </div>
+                <span className="member-check">{done > i ? "✓" : "•"}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+      <section className="card progress-card">
+        <div className="card-heading">
+          <div>
+            <span className="eyebrow">YOUR JOURNEY</span>
+            <h2>Mission progress</h2>
+          </div>
+          <b className="progress-percent">{total > 0 ? Math.round((done / total) * 100) : 0}%</b>
+        </div>
+        <div className="progress-bar">
+          <span style={{ width: `${total > 0 ? (done / total) * 100 : 0}%` }} />
+        </div>
+      </section>
+    </>
+  );
+}
+
+function Stat({ icon, label, value, detail }) {
+  return (
+    <div className="stat-card">
+      <div className="stat-top">
+        <span>{label}</span>
+        <i>{icon}</i>
+      </div>
+      <strong>{value}</strong>
+      <small>{detail}</small>
+    </div>
+  );
+}
+
+function Scanner({ stages, currentTeam, completeStage, setPage }) {
+  const [manualToken, setManualToken] = useState("");
+  const [scanResult, setScanResult] = useState(null);
+  const [camera, setCamera] = useState(false);
+
+  useEffect(() => {
+    if (!camera) return;
+    const scanner = new Html5QrcodeScanner("qr-reader", { fps: 10, qrbox: { width: 230, height: 230 }, rememberLastUsedCamera: true }, false);
+    scanner.render(
+      (decoded) => {
+        setManualToken(decoded.includes("token=") ? new URL(decoded).searchParams.get("token") : decoded);
+        setCamera(false);
+        scanner.clear().catch(() => {});
+      },
+      () => {}
+    );
+    return () => {
+      scanner.clear().catch(() => {});
+    };
+  }, [camera]);
+
+  const submit = () => {
+    const token = manualToken.includes("token=") ? new URL(manualToken).searchParams.get("token") : manualToken;
+    const result = completeStage(token);
+    setScanResult(result);
+  };
+
+  const doneCount = currentTeam?.completed?.length || 0;
+
+  return (
+    <>
+      <div className="page-intro">
+        <div>
+          <span className="eyebrow">CHECKPOINT VALIDATION</span>
+          <h1>Scan & discover</h1>
+          <p>Scan the QR code at your current location to unlock the next clue.</p>
+        </div>
+        <div className="stage-chip">
+          MISSION {String(Math.min(doneCount + 1, stages.length || 1)).padStart(2, "0")} / {String(stages.length).padStart(2, "0")}
+        </div>
+      </div>
+      <div className="scanner-layout">
+        <section className="card scanner-main">
+          <div className="scanner-title">
+            <div className="scanner-icon">▦</div>
+            <div>
+              <h2>QR code scanner</h2>
+              <p>Point your camera at the checkpoint QR code.</p>
+            </div>
+          </div>
+          <div className="scanner-window">
+            {camera ? (
+              <div id="qr-reader" />
+            ) : (
+              <div className="scanner-placeholder">
+                <div className="scan-frame"><span>▦</span></div>
+                <b>Ready to scan?</b>
+                <small>Allow camera access when your browser asks. Works 100% offline!</small>
+                <button className="primary-btn" onClick={() => setCamera(true)}>Open camera scanner</button>
+              </div>
+            )}
+          </div>
+          <div className="or-divider"><span>OR ENTER TOKEN MANUALLY</span></div>
+          <input
+            className="token-input"
+            value={manualToken}
+            onChange={(e) => setManualToken(e.target.value)}
+            placeholder="Enter the checkpoint token or scan payload"
+          />
+          <button className="primary-btn full-btn" onClick={submit} disabled={!manualToken}>
+            Verify checkpoint <span>→</span>
+          </button>
+          {scanResult && (
+            <div className={`scan-feedback ${scanResult.ok ? "good" : "bad"}`}>
+              {scanResult.ok ? "✓" : "!"} {scanResult.message}
+              {scanResult.ok && <button onClick={() => setPage("dashboard")}> View dashboard →</button>}
+            </div>
+          )}
+        </section>
+        <aside className="card scan-help">
+          <span className="eyebrow">HOW IT WORKS</span>
+          <h2>Two simple steps</h2>
+          <div className="how-row"><span>01</span><div><b>Find the checkpoint</b><small>Use the riddle on your dashboard to locate the QR code.</small></div></div>
+          <div className="how-row"><span>02</span><div><b>Scan the QR code</b><small>Works completely offline. Next riddle is unlocked instantly upon scanning.</small></div></div>
+        </aside>
+      </div>
+    </>
+  );
+}
+
+function Leaderboard({ teams, scoreFor, missions }) {
+  const total = missions.length;
+  return (
+    <>
+      <div className="page-intro">
+        <div>
+          <span className="eyebrow">THE RACE TO THE TREASURE</span>
+          <h1>Leaderboard</h1>
+          <p>See how every team is performing in the hunt.</p>
+        </div>
+        <div className="stage-chip">LIVE RANKING</div>
+      </div>
+      <section className="card table-card">
+        <div className="table-heading">
+          <div>
+            <h2>Team standings</h2>
+            <p>Ranked by points and completed missions.</p>
+          </div>
+          <span className="count-pill">{teams.length} TEAMS</span>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>RANK</th>
+                <th>TEAM</th>
+                <th>MISSIONS</th>
+                <th>POINTS</th>
+                <th>STATUS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {teams.map((t, i) => {
+                const done = (t.completed || []).length;
+                return (
+                  <tr key={t.id}>
+                    <td><span className={`rank rank-${i + 1}`}>{String(i + 1).padStart(2, "0")}</span></td>
+                    <td><b>{t.name}</b><small>{t.id}</small></td>
+                    <td>{done} / {total}</td>
+                    <td><b>{scoreFor(t)}</b></td>
+                    <td>
+                      <span className={`table-status ${total > 0 && done >= total ? "finished" : "playing"}`}>
+                        {total > 0 && done >= total ? "Completed" : "In progress"}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  );
+}
+
+export default App;
