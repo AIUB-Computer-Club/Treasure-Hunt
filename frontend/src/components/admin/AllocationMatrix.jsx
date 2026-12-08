@@ -10,6 +10,7 @@ export function AllocationMatrix({ event, updateEvent, notify }) {
   const [pendingWarning, setPendingWarning] = useState(null);
 
   const missions = event.missions || [];
+  const finalMissionId = missions[missions.length - 1]?.id;
   const teams = event.teams || [];
   const riddleBank = event.riddleBank || [];
   const allocations = event.allocations || {};
@@ -23,7 +24,7 @@ export function AllocationMatrix({ event, updateEvent, notify }) {
 
   const handleSelectRiddleChange = (riddleId) => {
     setSelectedRiddleId(riddleId);
-    if (!riddleId || !assignModal) {
+    if (!riddleId || !assignModal || Number(assignModal.mission.id) === Number(finalMissionId)) {
       setPendingWarning(null);
       return;
     }
@@ -110,7 +111,10 @@ export function AllocationMatrix({ event, updateEvent, notify }) {
                     {missions.map((m) => {
                       const ridId = teamAllocs[m.id];
                       const riddle = riddleBank.find((r) => r.id === ridId);
-                      const check = ridId ? checkRiddleSharing(allocations, t.id, m.id, ridId) : { isShared: false };
+                      const isFinal = Number(m.id) === Number(finalMissionId);
+                      const check = !isFinal && ridId
+                        ? checkRiddleSharing(allocations, t.id, m.id, ridId)
+                        : { isShared: false };
 
                       return (
                         <td key={m.id} className="matrix-slot-cell" onClick={() => openAssignModal(t.id, m)}>
@@ -118,6 +122,11 @@ export function AllocationMatrix({ event, updateEvent, notify }) {
                             <div className={`matrix-chip ${check.isShared ? "chip-shared" : "chip-unique"}`}>
                               <span className="chip-title">{riddle.title}</span>
                               <small>{riddle.location}</small>
+                              {isFinal && (
+                                <span className="shared-badge" style={{ color: "#166534" }}>
+                                  🏆 Shared Final
+                                </span>
+                              )}
                               {check.isShared && (
                                 <span className="shared-badge" title={`Shared with ${check.sharedWith.join(", ")}`}>
                                   ⚠️ Shared ({check.sharedWith.length})
@@ -159,10 +168,13 @@ export function AllocationMatrix({ event, updateEvent, notify }) {
               {riddleBank
                 .filter((r) => Number(r.missionId) === Number(assignModal.mission.id))
                 .map((r) => {
-                  const check = checkRiddleSharing(allocations, assignModal.teamId, assignModal.mission.id, r.id);
+                  const isFinal = Number(assignModal.mission.id) === Number(finalMissionId);
+                  const check = !isFinal
+                    ? checkRiddleSharing(allocations, assignModal.teamId, assignModal.mission.id, r.id)
+                    : { isShared: false };
                   return (
                     <option key={r.id} value={r.id}>
-                      {r.title} ({r.location}) {check.isShared ? `[⚠️ Shared with ${check.sharedWith.length} team(s)]` : "[✓ Unique]"}
+                      {r.title} ({r.location}) {isFinal ? "[🏆 Shared Final]" : check.isShared ? `[⚠️ Shared with ${check.sharedWith.length} team(s)]` : "[✓ Unique]"}
                     </option>
                   );
                 })}

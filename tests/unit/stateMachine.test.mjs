@@ -4,11 +4,10 @@ import {
   nextStageFor,
   scoreFor,
   processScan,
-  processFinalAnswer,
 } from "../../frontend/src/core/stateMachine.js";
-import { tokenFor, hashAnswer, createChainedPayload } from "../../frontend/src/core/crypto.js";
+import { tokenFor, sharedTokenFor, createChainedPayload } from "../../frontend/src/core/crypto.js";
 
-describe("Core State Machine Engine", () => {
+describe("Core State Machine Engine (Pure QR + Shared Final QR)", () => {
   const sampleStages = [
     { id: 1, name: "Mission 1" },
     { id: 2, name: "Mission 2" },
@@ -38,24 +37,23 @@ describe("Core State Machine Engine", () => {
     expect(scoreFor(team, sampleStages, penalties)).toBe(2);
   });
 
-  it("scanning QR for Mission 2 completes Mission 1 and unlocks Mission 2 riddle", () => {
+  it("scanning Mission 1 per-team QR completes Mission 1 and unlocks Mission 2 riddle", () => {
     const team = {
       id: "THT-001",
       secret: "SEC001",
       completed: [],
       riddleOverrides: {},
-      answerHashes: {},
     };
-    const token2 = tokenFor(team, sampleStages[1]);
-    const payload2 = createChainedPayload({
+    const token1 = tokenFor(team, sampleStages[0]);
+    const payload1 = createChainedPayload({
       teamId: team.id,
-      stageId: 2,
-      token: token2,
+      stageId: 1,
+      token: token1,
       nextRiddle: "Mission 2 Riddle Text",
     });
 
     const result = processScan({
-      rawInput: payload2,
+      rawInput: payload1,
       team,
       stages: sampleStages,
       allTeams: [team],
@@ -68,21 +66,21 @@ describe("Core State Machine Engine", () => {
     expect(result.allDone).toBe(false);
   });
 
-  it("rejects out-of-order scan (e.g. scanning QR 3 while on Mission 1)", () => {
+  it("rejects scanning the shared Final Treasure QR while still on Mission 1", () => {
     const team = {
       id: "THT-001",
       secret: "SEC001",
       completed: [],
     };
-    const token3 = tokenFor(team, sampleStages[2]);
-    const payload3 = createChainedPayload({
-      teamId: team.id,
+    const sharedPayload = createChainedPayload({
+      teamId: "ALL",
       stageId: 3,
-      token: token3,
+      token: sharedTokenFor(sampleStages[2]),
+      nextRiddle: "",
     });
 
     const result = processScan({
-      rawInput: payload3,
+      rawInput: sharedPayload,
       team,
       stages: sampleStages,
       allTeams: [team],
@@ -92,21 +90,31 @@ describe("Core State Machine Engine", () => {
     expect(result.message).toContain("not your next checkpoint");
   });
 
-  it("validates final mission answer offline via hash and marks hunt complete", () => {
+  it("scanning shared Final Treasure QR when on Mission 3 completes the hunt", () => {
     const team = {
       id: "THT-001",
       secret: "SEC001",
       completed: [1, 2],
       riddleOverrides: { 3: "Final Riddle" },
-      answerHashes: { 3: hashAnswer("JARVIS 5.0", "THT-001") },
     };
+    const sharedPayload = createChainedPayload({
+      teamId: "ALL",
+      stageId: 3,
+      token: sharedTokenFor(sampleStages[2]),
+      nextRiddle: "",
+    });
 
-    const bad = processFinalAnswer({ answer: "WRONG", team, stages: sampleStages });
-    expect(bad.ok).toBe(false);
+    const result = processScan({
+      rawInput: sharedPayload,
+      team,
+      stages: sampleStages,
+      allTeams: [team],
+      now: 1700000123,
+    });
 
-    const good = processFinalAnswer({ answer: " jarvis 5.0 ", team, stages: sampleStages });
-    expect(good.ok).toBe(true);
-    expect(good.updatedTeam.completed).toEqual([1, 2, 3]);
-    expect(good.allDone).toBe(true);
+    expect(result.ok).toBe(true);
+    expect(result.updatedTeam.completed).toEqual([1, 2, 3]);
+    expect(result.updatedTeam.finishedAt).toBe(1700000123);
+    expect(result.allDone).toBe(true);
   });
 });

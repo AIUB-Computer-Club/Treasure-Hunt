@@ -1,7 +1,8 @@
 /**
  * Cryptographic & hashing utilities for ACC Treasure Hunt
- * Provides one-way unguessable token generation, answer hashing,
- * signed per-mission QR payloads, and Victory Proof generation.
+ * - Per-team unguessable QR tokens for Missions 1..(N-1)
+ * - Shared Final Treasure QR ("ALL") for Mission N (still signed & order-gated)
+ * - Offline Victory Proof QR for Finish Desk verification
  */
 
 export const QR_SALT = "jarvis5-qr-salt";
@@ -23,7 +24,7 @@ export function cyrb53(str, seed = 0x4a52) {
 }
 
 /**
- * Generates a cryptographically strong random secret for a team
+ * Generates a random 10-char secret for a team
  */
 export function generateSecret() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -35,7 +36,7 @@ export function generateSecret() {
 }
 
 /**
- * Computes a deterministic 10-char unguessable token for team + stage
+ * Computes a deterministic 10-char unguessable token for a team + mission
  */
 export function tokenFor(team, stage, salt = QR_SALT) {
   if (!team || !stage) return "";
@@ -45,53 +46,47 @@ export function tokenFor(team, stage, salt = QR_SALT) {
 }
 
 /**
- * One-way hash for the final mission answer (never stores plaintext answer in QR or client)
+ * Computes a deterministic 10-char token for the shared Final Treasure QR
  */
-export function hashAnswer(answer = "", teamId = "", salt = QR_SALT) {
-  const norm = String(answer).trim().toUpperCase().replace(/\s+/g, " ");
-  if (!norm) return "";
-  return cyrb53(`${teamId.toUpperCase()}:${norm}:${salt}`, 0xbeef)
-    .toString(36)
-    .toUpperCase();
+export function sharedTokenFor(stage, salt = QR_SALT) {
+  if (!stage) return "";
+  const hash = cyrb53(`SHARED_FINAL:${stage.id}:${salt}`, 0x7777);
+  return hash.toString(36).toUpperCase().padStart(10, "0").slice(-10);
 }
 
 /**
  * Computes payload signature to ensure QR code authenticity
  */
-export function signPayload(teamId, stageId, token, answerHash = "", salt = QR_SALT) {
-  return cyrb53(`${teamId}:${stageId}:${token}:${answerHash}:${salt}`, PAYLOAD_SIG_SEED)
+export function signPayload(teamId, stageId, token, salt = QR_SALT) {
+  return cyrb53(`${teamId}:${stageId}:${token}:${salt}`, PAYLOAD_SIG_SEED)
     .toString(36)
     .toUpperCase();
 }
 
 /**
- * Creates the complete payload encoded in the physical QR code for a mission.
- * Includes the mission's riddle and (for the final mission) its hashed answer.
+ * Creates the complete payload encoded in a physical checkpoint QR code.
+ * teamId can be a specific team ID (Missions 1..N-1) or "ALL" (shared Final Treasure QR).
  */
 export function createChainedPayload({
   teamId,
   stageId,
   token,
   nextRiddle = "",
-  answerHash = "",
   salt = QR_SALT,
 }) {
-  const sig = signPayload(teamId, stageId, token, answerHash, salt);
-  const payload = {
+  const sig = signPayload(teamId, stageId, token, salt);
+  return JSON.stringify({
     t: teamId,
     s: stageId,
     k: token,
     r: nextRiddle,
     sig,
-  };
-  if (answerHash) {
-    payload.ah = answerHash;
-  }
-  return JSON.stringify(payload);
+  });
 }
 
 /**
  * Parses and validates a scanned QR code or manually entered token.
+ * Accepts team-specific payloads and shared "ALL" payloads (for the final mission).
  */
 export function parseAndValidateScan(rawInput, currentTeam, expectedStage, allTeams = [], allStages = [], salt = QR_SALT) {
   if (!rawInput || typeof rawInput !== "string") {
@@ -103,28 +98,29 @@ export function parseAndValidateScan(rawInput, currentTeam, expectedStage, allTe
   if (cleaned.startsWith("{") && cleaned.endsWith("}")) {
     try {
       const data = JSON.parse(cleaned);
-      const { t: teamId, s: stageId, k: token, r: nextRiddle, ah: answerHash = "", sig } = data;
+      const { t: teamId, s: stageId, k: token, r: nextRiddle, sig } = data;
 
       if (!teamId || stageId === undefined || !token) {
         return { ok: false, message: "Corrupted QR code format." };
       }
 
-      if (currentTeam && teamId.toUpperCase() !== currentTeam.id.toUpperCase()) {
+      const isShared = teamId.toUpperCase() === "ALL";
+      if (!isShared && currentTeam && teamId.toUpperCase() !== currentTeam.id.toUpperCase()) {
         return { ok: false, message: "This QR code belongs to another team." };
       }
 
-      const expectedSig = signPayload(teamId, stageId, token, answerHash, salt);
+      const expectedSig = signPayload(teamId, stageId, token, salt);
       if (sig !== expectedSig) {
         return { ok: false, message: "Tampered QR code detected. Signature mismatch." };
       }
 
       return {
         ok: true,
-        teamId,
+        teamId: isShared ? currentTeam?.id || "ALL" : teamId,
+        isShared,
         stageId: Number(stageId),
         token,
         nextRiddle: nextRiddle || "",
-        answerHash: answerHash || "",
         isChained: true,
       };
     } catch {
@@ -135,15 +131,28 @@ export function parseAndValidateScan(rawInput, currentTeam, expectedStage, allTe
   // Fallback: raw 10-char token
   const normalized = cleaned.toUpperCase();
 
+  for (const stage of allStages) {
+    if (sharedTokenFor(stage, salt) === normalized) {
+      return {
+        ok: true,
+        teamId: currentTeam?.id || "ALL",
+        isShared: true,
+        stageId: stage.id,
+        token: normalized,
+        isChained: false,
+      };
+    }
+  }
+
   if (currentTeam) {
     for (const stage of allStages) {
       if (tokenFor(currentTeam, stage, salt) === normalized) {
         return {
           ok: true,
           teamId: currentTeam.id,
+          isShared: false,
           stageId: stage.id,
           token: normalized,
-          answerHash: "",
           isChained: false,
         };
       }
@@ -181,7 +190,7 @@ export function createVictoryProof(team, completedStageIds = [], finishedAt = Da
 /**
  * Verifies a scanned Victory Proof QR at the Finish Desk
  */
-export function verifyVictoryProof(rawInput, teams = [], salt = QR_SALT) {
+export function verifyVictoryProof(rawInput, teams = []) {
   try {
     const data = JSON.parse(String(rawInput).trim());
     if (!data || data.v !== 1 || !data.teamId || !data.proof || !data.finishedAt) {
@@ -191,7 +200,6 @@ export function verifyVictoryProof(rawInput, teams = [], salt = QR_SALT) {
     if (!team) {
       return { ok: false, message: `Team ${data.teamId} not found in this event.` };
     }
-    // Note: if team.secret is available, verify signature; otherwise accept valid structure
     return {
       ok: true,
       teamId: team.id,

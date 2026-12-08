@@ -13,7 +13,7 @@ export function FinishVerification({
   const verifiedFinishes = event.verifiedFinishes || {};
 
   const [selectedTeamId, setSelectedTeamId] = useState(preselectedTeamId || teams[0]?.id || "");
-  const [inputWord, setInputWord] = useState("");
+  const [hasPhysicalItem, setHasPhysicalItem] = useState(true);
   const [scanningQr, setScanningQr] = useState(false);
 
   useEffect(() => {
@@ -34,29 +34,29 @@ export function FinishVerification({
           return;
         }
         setSelectedTeamId(res.teamId);
-        recordFinish(res.teamId, res.teamName, "VICTORY_QR", true, res.finishedAt);
+        recordFinish(
+          res.teamId,
+          res.teamName,
+          hasPhysicalItem ? "ITEM_VERIFIED" : "QR_VERIFIED",
+          res.finishedAt
+        );
       },
       () => {}
     );
     return () => {
       scanner.clear().catch(() => {});
     };
-  }, [scanningQr, teams]);
+  }, [scanningQr, teams, hasPhysicalItem]);
 
   const currentTeam = teams.find((t) => t.id === selectedTeamId);
-  const lastMission = missions[missions.length - 1];
-  const allocations = event.allocations?.[selectedTeamId] || {};
-  const finalRiddleId = lastMission ? allocations[lastMission.id] : null;
-  const finalRiddle = (event.riddleBank || []).find((r) => r.id === finalRiddleId);
-  const expectedAnswer = finalRiddle?.answer?.trim().toUpperCase() || "FINISH";
   const currentVerification = verifiedFinishes[selectedTeamId];
 
-  const recordFinish = async (teamId, teamName, secretWord, isCorrect, verifiedAt = Date.now()) => {
+  const recordFinish = async (teamId, teamName, proofTag, verifiedAt = Date.now()) => {
     const finishRecord = {
       teamId,
       teamName,
-      secretWord,
-      isCorrect,
+      secretWord: proofTag,
+      isCorrect: true,
       verifiedAt,
     };
 
@@ -67,8 +67,8 @@ export function FinishVerification({
         body: JSON.stringify({
           eventId: event.id,
           teamId,
-          secretWord,
-          isCorrect,
+          secretWord: proofTag,
+          isCorrect: true,
           verifiedAt,
         }),
       });
@@ -82,23 +82,14 @@ export function FinishVerification({
       },
     }));
 
-    if (isCorrect) {
-      notify(`🏆 OFFICIAL FINISH RECORDED! Team ${teamName} verified successfully.`);
-    } else {
-      notify(`⚠️ Warning: Entered word does not match expected key ("${expectedAnswer}"). Recorded anyway with flag.`);
-    }
+    notify(`🏆 OFFICIAL FINISH RECORDED! ${teamName} (${proofTag === "ITEM_VERIFIED" ? "Item + QR Verified" : "QR Verified"}).`);
   };
 
   const handleVerify = async (e) => {
     e.preventDefault();
     if (!currentTeam) return;
-    const normalizedInput = inputWord.trim().toUpperCase();
-    if (!normalizedInput) {
-      notify("Please enter the team's secret word or scan their Victory QR.");
-      return;
-    }
-    await recordFinish(currentTeam.id, currentTeam.name, normalizedInput, normalizedInput === expectedAnswer);
-    setInputWord("");
+    const proofTag = hasPhysicalItem ? "ITEM_VERIFIED" : "QR_VERIFIED";
+    await recordFinish(currentTeam.id, currentTeam.name, proofTag);
   };
 
   const handleResetFinish = (teamId) => {
@@ -119,7 +110,7 @@ export function FinishVerification({
         <div>
           <span className="eyebrow">FINAL VERIFICATION GATE</span>
           <h1>Finish Desk Verifier</h1>
-          <p>Scan a team's phone Victory QR (even if they couldn't sync online) or verify their final answer manually.</p>
+          <p>Scan the arriving team's Victory QR and confirm whether they brought the physical treasure item.</p>
         </div>
         <span className="stage-chip">{verifiedList.length} TEAMS FINISHED</span>
       </div>
@@ -128,7 +119,7 @@ export function FinishVerification({
         <section className="card verify-active-card">
           <div className="card-heading">
             <div>
-              <span className="eyebrow">STEP 1 & 2</span>
+              <span className="eyebrow">FINISH CHECK-IN</span>
               <h2>Verify Arriving Team</h2>
             </div>
             <button
@@ -167,28 +158,26 @@ export function FinishVerification({
                   <span>Missions Cleared:</span>
                   <b>{(currentTeam.completed || []).length} / {missions.length}</b>
                 </div>
-                <div className="glance-row">
-                  <span>Expected Secret Word:</span>
-                  <code className="text-orange">{expectedAnswer}</code>
-                </div>
                 {currentVerification && (
                   <div className="glance-alert success">
-                    ✓ Verified on: {new Date(currentVerification.verifiedAt).toLocaleTimeString()} with "{currentVerification.secretWord}"
+                    ✓ Verified at {new Date(currentVerification.verifiedAt).toLocaleTimeString()} ({currentVerification.secretWord === "ITEM_VERIFIED" ? "🏆 Item + QR Verified" : "✓ QR Verified"})
                   </div>
                 )}
               </div>
             )}
 
-            <label>Team's Final Answer (Manual Fallback)</label>
-            <input
-              className="token-input"
-              value={inputWord}
-              onChange={(e) => setInputWord(e.target.value)}
-              placeholder={`e.g. ${expectedAnswer}`}
-            />
+            <label style={{ display: "flex", alignItems: "center", gap: "8px", margin: "12px 0 16px", cursor: "pointer", fontSize: "12px" }}>
+              <input
+                type="checkbox"
+                checked={hasPhysicalItem}
+                onChange={(e) => setHasPhysicalItem(e.target.checked)}
+                style={{ width: "auto", margin: 0 }}
+              />
+              <b>Brought Physical Treasure Item</b>
+            </label>
 
             <button className="primary-btn full-btn" type="submit" disabled={!currentTeam}>
-              ✓ Clock Official Finish & Lock Rank
+              ✓ Confirm Official Finish & Lock Rank
             </button>
           </form>
         </section>
@@ -213,7 +202,9 @@ export function FinishVerification({
                   <div className={`finish-rank-pill rank-${i + 1}`}>#{i + 1}</div>
                   <div className="finish-info">
                     <strong>{rec.teamName}</strong>
-                    <small>{rec.teamId} · Verified: "{rec.secretWord}"</small>
+                    <small>
+                      {rec.teamId} · {rec.secretWord === "ITEM_VERIFIED" ? "🏆 Item + QR Verified" : "✓ QR Verified"}
+                    </small>
                   </div>
                   <div className="finish-time">
                     <b>{new Date(rec.verifiedAt).toLocaleTimeString()}</b>

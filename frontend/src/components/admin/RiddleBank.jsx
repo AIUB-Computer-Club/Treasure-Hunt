@@ -238,10 +238,6 @@ export function RiddleBank({ event, updateEvent, notify }) {
                 <span>📍 Location / Anchor:</span> <b>{r.location}</b>
               </div>
               <p className="riddle-body-preview">{r.content}</p>
-              <div className="riddle-answer-preview">
-                <small>EXPECTED ANSWER:</small>
-                <code>{r.answer || "(Physical QR Scan Only)"}</code>
-              </div>
               <div className="riddle-card-actions">
                 <small className="riddle-id-tag">{r.id}</small>
                 <button className="text-button-danger" onClick={() => handleDeleteRiddle(r.id)}>
@@ -303,16 +299,8 @@ export function RiddleBank({ event, updateEvent, notify }) {
                 className="riddle-edit"
                 value={form.content}
                 onChange={(e) => setForm({ ...form, content: e.target.value })}
-                placeholder="Write the full clue, anagram, number code, or logic puzzle here..."
+                placeholder="Write the clue that leads players to the next physical QR location..."
                 required
-              />
-
-              <label>Expected Answer (Leave blank for pure QR scan missions)</label>
-              <input
-                className="token-input"
-                value={form.answer}
-                onChange={(e) => setForm({ ...form, answer: e.target.value })}
-                placeholder="e.g. ANIMATION or JARVIS 5.0"
               />
 
               <div className="token-line modal-actions">

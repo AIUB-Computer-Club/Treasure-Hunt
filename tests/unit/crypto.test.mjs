@@ -3,7 +3,7 @@ import {
   cyrb53,
   generateSecret,
   tokenFor,
-  hashAnswer,
+  sharedTokenFor,
   createChainedPayload,
   parseAndValidateScan,
   createVictoryProof,
@@ -37,8 +37,6 @@ describe("Core Crypto Utilities", () => {
     expect(token1).toHaveLength(10);
     expect(token2).toHaveLength(10);
     expect(token1).not.toBe(token2);
-
-    // Crucial anti-cheat check: Token 2 must NOT simply be Token 1 with -R2 or +1
     expect(token2.endsWith("-R2")).toBe(false);
     expect(token2.slice(0, 8)).not.toBe(token1.slice(0, 8));
   });
@@ -64,12 +62,45 @@ describe("Core Crypto Utilities", () => {
     expect(parsed.nextRiddle).toBe(nextRiddle);
   });
 
+  it("accepts signed shared 'ALL' final QR payloads for any team and rejects tampered signatures", () => {
+    const teamA = { id: "THT-001", secret: "SECRETAAAAA" };
+    const teamB = { id: "THT-002", secret: "SECRETBBBBB" };
+    const finalStage = { id: 3 };
+    const sharedTok = sharedTokenFor(finalStage);
+
+    expect(sharedTok).toHaveLength(10);
+
+    const sharedPayload = createChainedPayload({
+      teamId: "ALL",
+      stageId: finalStage.id,
+      token: sharedTok,
+      nextRiddle: "",
+    });
+
+    const resA = parseAndValidateScan(sharedPayload, teamA, finalStage);
+    const resB = parseAndValidateScan(sharedPayload, teamB, finalStage);
+    expect(resA.ok).toBe(true);
+    expect(resA.isShared).toBe(true);
+    expect(resB.ok).toBe(true);
+    expect(resB.isShared).toBe(true);
+
+    const tampered = JSON.stringify({
+      t: "ALL",
+      s: 3,
+      k: sharedTok,
+      r: "",
+      sig: "FORGED_SIG",
+    });
+    const bad = parseAndValidateScan(tampered, teamA, finalStage);
+    expect(bad.ok).toBe(false);
+    expect(bad.message).toContain("Tampered QR code");
+  });
+
   it("rejects tampered chained payloads where signature is invalid", () => {
     const team = { id: "THT-001", secret: "TESTSECRET1" };
     const stage = { id: 1 };
     const token = tokenFor(team, stage);
 
-    // Tampered payload with forged signature
     const tampered = JSON.stringify({
       t: "THT-001",
       s: 1,
@@ -83,7 +114,7 @@ describe("Core Crypto Utilities", () => {
     expect(parsed.message).toContain("Tampered QR code");
   });
 
-  it("rejects chained QR codes belonging to a different team", () => {
+  it("rejects per-team QR codes belonging to a different team", () => {
     const teamA = { id: "THT-001", secret: "SECRETAAAAA" };
     const teamB = { id: "THT-002", secret: "SECRETBBBBB" };
     const stage = { id: 1 };
@@ -96,7 +127,6 @@ describe("Core Crypto Utilities", () => {
       nextRiddle: "Next location",
     });
 
-    // Team B tries to scan Team A's QR code
     const parsed = parseAndValidateScan(payloadA, teamB, stage);
     expect(parsed.ok).toBe(false);
     expect(parsed.message).toContain("belongs to another team");
@@ -115,6 +145,5 @@ describe("Core Crypto Utilities", () => {
     const verified = verifyVictoryProof(proof, [team]);
     expect(verified.ok).toBe(true);
     expect(verified.teamId).toBe("THT-001");
-    expect(hashAnswer("Jarvis 5.0", "THT-001")).toBe(hashAnswer("  jarvis   5.0 ", "tht-001"));
   });
 });
