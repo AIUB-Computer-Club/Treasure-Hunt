@@ -235,7 +235,7 @@ export function RiddleBank({ event, updateEvent, notify }) {
               </div>
               <h3>{r.title}</h3>
               <div className="riddle-location">
-                <span>📍 Place QR at:</span> <b>{r.location}</b>
+                <span>📍 Answer / QR Spot:</span> <b>{r.location}</b>
               </div>
               <p className="riddle-body-preview">{r.content}</p>
               <div className="riddle-card-actions">
@@ -283,25 +283,25 @@ export function RiddleBank({ event, updateEvent, notify }) {
                     ))}
                   </select>
                 </div>
-                <div style={{ gridColumn: "1 / -1" }}>
-                  <label>QR Placement Location (Printed on ✂ cut-off strip for organizers)</label>
-                  <textarea
-                    className="riddle-edit"
-                    style={{ minHeight: "52px" }}
-                    value={form.location}
-                    onChange={(e) => setForm({ ...form, location: e.target.value })}
-                    placeholder="e.g. Annex 4, 3rd Floor — under the notice board edge beside Room 4302"
-                    required
-                  />
-                </div>
               </div>
 
               <label>Riddle / Challenge Content (Shown to Players)</label>
               <textarea
                 className="riddle-edit"
+                style={{ marginBottom: "14px" }}
                 value={form.content}
                 onChange={(e) => setForm({ ...form, content: e.target.value })}
-                placeholder="Write the clue that leads players to the next physical QR location..."
+                placeholder="Write the clue whose answer is the location below..."
+                required
+              />
+
+              <label>Riddle Answer Location (Where players find this mission&apos;s QR — printed on ✂ cut-off strip)</label>
+              <textarea
+                className="riddle-edit"
+                style={{ minHeight: "52px" }}
+                value={form.location}
+                onChange={(e) => setForm({ ...form, location: e.target.value })}
+                placeholder="e.g. Annex 4, 3rd Floor — under the notice board edge beside Room 4302"
                 required
               />
 

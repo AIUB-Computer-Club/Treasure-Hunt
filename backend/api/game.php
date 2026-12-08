@@ -47,23 +47,23 @@ if ($user && ($user['type'] ?? '') === 'team' && ($user['eventId'] ?? '') === $e
         $allocs = [];
         $riddleBankSafe = [];
 
-        // Only reveal Mission 1's riddle after the organizer starts the hunt (never before kickoff, and never future riddles/answers!)
+        // Only reveal unlocked mission riddles after kickoff (never before kickoff, never locked future riddles, and never answer locations!)
         if ($ev['clock_status'] !== 'idle' && !empty($missions)) {
-            $firstMissionId = $missions[0]['id'];
-            $aStmt = $pdo->prepare('
-                SELECT a.mission_id, r.id AS riddle_id, r.location, r.content
+            $unlockedCount = min(count($completed) + 1, count($missions));
+            $unlockedIds = array_map(fn($m) => $m['id'], array_slice($missions, 0, $unlockedCount));
+            $placeholders = implode(',', array_fill(0, count($unlockedIds), '?'));
+            $aStmt = $pdo->prepare("
+                SELECT a.mission_id, r.id AS riddle_id, r.content
                 FROM team_allocations a
                 JOIN riddles r ON a.riddle_id = r.id AND a.event_id = r.event_id
-                WHERE a.event_id = ? AND a.team_id = ? AND a.mission_id = ?
-                LIMIT 1
-            ');
-            $aStmt->execute([$eid, $tid, $firstMissionId]);
-            if ($row = $aStmt->fetch()) {
+                WHERE a.event_id = ? AND a.team_id = ? AND a.mission_id IN ($placeholders)
+            ");
+            $aStmt->execute(array_merge([$eid, $tid], $unlockedIds));
+            foreach ($aStmt->fetchAll() as $row) {
                 $allocs[(int)$row['mission_id']] = $row['riddle_id'];
                 $riddleBankSafe[] = [
                     'id' => $row['riddle_id'],
                     'missionId' => (int)$row['mission_id'],
-                    'location' => $row['location'],
                     'content' => $row['content'],
                 ];
             }

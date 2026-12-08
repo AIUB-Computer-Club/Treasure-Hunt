@@ -71,10 +71,37 @@ function App() {
       }
       const srvEv = body.activeEvent;
       setStore((prev) => {
-        const exists = prev.events.some((e) => e.id === srvEv.id);
-        const merged = exists
-          ? prev.events.map((e) => (e.id === srvEv.id ? { ...e, ...srvEv } : e))
-          : [...prev.events, srvEv];
+        const existingEv = prev.events.find((e) => e.id === srvEv.id);
+        const pendingQueue = loadQueue().filter((q) => !q.synced);
+        const mergedTeams = (srvEv.teams || []).map((srvTeam) => {
+          const localTeam = existingEv?.teams?.find((t) => t.id === srvTeam.id);
+          if (!localTeam) return srvTeam;
+          const pendingStages = pendingQueue
+            .filter((q) => q.teamId === srvTeam.id)
+            .map((q) => q.stageId);
+          const mergedCompleted = Array.from(
+            new Set([...(srvTeam.completed || []), ...pendingStages])
+          );
+          return {
+            ...srvTeam,
+            completed: mergedCompleted,
+            riddleOverrides: {
+              ...(localTeam.riddleOverrides || {}),
+              ...(srvTeam.riddleOverrides || {}),
+            },
+            finishedAt: localTeam.finishedAt || srvTeam.finishedAt,
+          };
+        });
+        const mergedEv = existingEv
+          ? {
+              ...existingEv,
+              ...srvEv,
+              teams: mergedTeams.length ? mergedTeams : srvEv.teams,
+            }
+          : srvEv;
+        const merged = existingEv
+          ? prev.events.map((e) => (e.id === srvEv.id ? mergedEv : e))
+          : [...prev.events, mergedEv];
         return {
           ...prev,
           activeEventId: srvEv.id,
