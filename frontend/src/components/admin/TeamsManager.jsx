@@ -29,9 +29,11 @@ export function TeamsManager({ event, updateEvent, notify }) {
   const [prefix, setPrefix] = useState("THT-");
   const [previewTeams, setPreviewTeams] = useState(null);
 
-  // Manual Add Team modal
+  // Manual Add / Edit Team modals
   const [showAddModal, setShowAddModal] = useState(false);
   const [form, setForm] = useState({ id: "", name: "", password: "team123", memberCount: 4, memberNames: ["", "", "", ""] });
+  const [editingTeamId, setEditingTeamId] = useState(null);
+  const [editForm, setEditForm] = useState(null);
 
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
@@ -186,6 +188,82 @@ export function TeamsManager({ event, updateEvent, notify }) {
     setForm({ id: "", name: "", password: "team123", memberCount: 4, memberNames: ["", "", "", ""] });
   };
 
+  const openEditModal = (team) => {
+    const members = team.members || [];
+    const count = Math.max(1, members.length || 1);
+    setEditingTeamId(team.id);
+    setEditForm({
+      id: team.id,
+      name: team.name || team.id,
+      password: team.password || "team123",
+      memberCount: count,
+      memberNames: Array.from({ length: count }, (_, i) => members[i]?.name || ""),
+    });
+  };
+
+  const handleSaveEdit = (e) => {
+    e.preventDefault();
+    if (!editingTeamId || !editForm) return;
+    const count = Math.max(1, Math.min(10, Number(editForm.memberCount) || 1));
+
+    updateEvent((prev) => ({
+      ...prev,
+      teams: (prev.teams || []).map((t) => {
+        if (t.id !== editingTeamId) return t;
+        const existingMembers = t.members || [];
+        const updatedMembers = Array.from({ length: count }, (_, i) => ({
+          id: existingMembers[i]?.id || `${t.id}-M${i + 1}`,
+          name: editForm.memberNames[i]?.trim() || `Member ${i + 1}`,
+          pin: existingMembers[i]?.pin || String(Math.floor(1000 + Math.random() * 9000)),
+        }));
+        return {
+          ...t,
+          name: editForm.name.trim() || t.id,
+          password: editForm.password.trim() || "team123",
+          members: updatedMembers,
+        };
+      }),
+    }));
+
+    notify(`Team ${editingTeamId} updated.`);
+    setEditingTeamId(null);
+    setEditForm(null);
+  };
+
+  const handleDeleteTeam = (team) => {
+    if (!window.confirm(`Delete team "${team.name}" (${team.id})? Its allocations and progress will be removed, and any CSV members will return to the Unassigned Pool.`)) {
+      return;
+    }
+
+    updateEvent((prev) => {
+      const nextAllocs = { ...(prev.allocations || {}) };
+      delete nextAllocs[team.id];
+      const nextBindings = { ...(prev.deviceBindings || {}) };
+      delete nextBindings[team.id];
+      const nextSnapshots = { ...(prev.printedSnapshots || {}) };
+      delete nextSnapshots[team.id];
+      const nextPenalties = { ...(prev.penalties || {}) };
+      delete nextPenalties[team.id];
+      const nextFinishes = { ...(prev.verifiedFinishes || {}) };
+      delete nextFinishes[team.id];
+
+      return {
+        ...prev,
+        teams: (prev.teams || []).filter((t) => t.id !== team.id),
+        participants: (prev.participants || []).map((p) =>
+          p.teamId === team.id ? { ...p, teamId: null } : p
+        ),
+        allocations: nextAllocs,
+        deviceBindings: nextBindings,
+        printedSnapshots: nextSnapshots,
+        penalties: nextPenalties,
+        verifiedFinishes: nextFinishes,
+      };
+    });
+
+    notify(`Team ${team.id} deleted.`);
+  };
+
   return (
     <div className="teams-manager-container">
       <div className="page-intro">
@@ -304,7 +382,26 @@ export function TeamsManager({ event, updateEvent, notify }) {
                     <small>ID: <code>{t.id}</code> · PW: <code>{t.password}</code></small>
                   </div>
                 </div>
-                <span className="count-pill">{(t.members || []).length} MEMBERS</span>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span className="count-pill">{(t.members || []).length} MEMBERS</span>
+                  <button
+                    type="button"
+                    className="outline-btn btn-small"
+                    onClick={() => openEditModal(t)}
+                    title={`Edit ${t.name}`}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button-danger"
+                    style={{ fontSize: "10px", padding: "4px 6px" }}
+                    onClick={() => handleDeleteTeam(t)}
+                    title={`Delete ${t.name}`}
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
 
               <div className="mgmt-members-list">
@@ -463,6 +560,100 @@ export function TeamsManager({ event, updateEvent, notify }) {
               <div className="token-line modal-actions">
                 <button className="primary-btn" type="submit">Create Team</button>
                 <button className="outline-btn" type="button" onClick={() => setShowAddModal(false)}>Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Edit Team Modal */}
+      {editingTeamId && editForm && (
+        <div className="modal-overlay">
+          <div className="modal-box">
+            <div className="card-heading">
+              <div>
+                <span className="eyebrow">UPDATE TEAM · {editForm.id}</span>
+                <h2>Edit Team</h2>
+              </div>
+              <button
+                className="close-btn"
+                onClick={() => {
+                  setEditingTeamId(null);
+                  setEditForm(null);
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleSaveEdit}>
+              <div className="verify-fields">
+                <div>
+                  <label>Team ID (Locked)</label>
+                  <input value={editForm.id} disabled style={{ background: "#f8fafc", color: "#64748b" }} />
+                </div>
+                <div>
+                  <label>Team Name</label>
+                  <input
+                    value={editForm.name}
+                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                    placeholder="e.g. Code Breakers"
+                    required
+                  />
+                </div>
+                <div>
+                  <label>Password</label>
+                  <input
+                    value={editForm.password}
+                    onChange={(e) => setEditForm({ ...editForm, password: e.target.value })}
+                    placeholder="team123"
+                    required
+                  />
+                </div>
+                <div>
+                  <label>Member Count</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="10"
+                    value={editForm.memberCount}
+                    onChange={(e) => {
+                      const count = Math.max(1, Math.min(10, Number(e.target.value) || 1));
+                      setEditForm({
+                        ...editForm,
+                        memberCount: count,
+                        memberNames: Array.from({ length: count }, (_, i) => editForm.memberNames[i] || ""),
+                      });
+                    }}
+                  />
+                </div>
+              </div>
+              <label>Member Names</label>
+              <div className="verify-fields">
+                {editForm.memberNames.map((name, i) => (
+                  <div key={i}>
+                    <input
+                      value={name}
+                      onChange={(e) => {
+                        const copy = [...editForm.memberNames];
+                        copy[i] = e.target.value;
+                        setEditForm({ ...editForm, memberNames: copy });
+                      }}
+                      placeholder={`Member ${i + 1} Name`}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="token-line modal-actions">
+                <button className="primary-btn" type="submit">Save Changes</button>
+                <button
+                  className="outline-btn"
+                  type="button"
+                  onClick={() => {
+                    setEditingTeamId(null);
+                    setEditForm(null);
+                  }}
+                >
+                  Cancel
+                </button>
               </div>
             </form>
           </div>
