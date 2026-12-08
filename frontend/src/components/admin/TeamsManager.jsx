@@ -31,7 +31,18 @@ export function TeamsManager({ event, updateEvent, notify }) {
 
   // Manual Add / Edit Team modals
   const [showAddModal, setShowAddModal] = useState(false);
-  const [form, setForm] = useState({ id: "", name: "", password: "team123", memberCount: 4, memberNames: ["", "", "", ""] });
+  const [form, setForm] = useState({
+    id: "",
+    name: "",
+    password: "team123",
+    memberCount: 4,
+    members: [
+      { id: "", name: "" },
+      { id: "", name: "" },
+      { id: "", name: "" },
+      { id: "", name: "" },
+    ],
+  });
   const [editingTeamId, setEditingTeamId] = useState(null);
   const [editForm, setEditForm] = useState(null);
 
@@ -160,6 +171,30 @@ export function TeamsManager({ event, updateEvent, notify }) {
     notify(`Device unbound for ${teamId}. Ready for new phone.`);
   };
 
+  const validateUniqueMemberIds = (memberRows, teamId, excludeTeamId = null) => {
+    const resolved = memberRows.map((m, i) => ({
+      id: (m.id || "").trim() || `${teamId}-M${i + 1}`,
+      name: (m.name || "").trim() || `Member ${i + 1}`,
+    }));
+    const seen = new Set();
+    for (const m of resolved) {
+      const key = m.id.toLowerCase();
+      if (seen.has(key)) {
+        return { ok: false, message: `Duplicate Student ID "${m.id}" in this team.` };
+      }
+      seen.add(key);
+    }
+    for (const other of teams) {
+      if (excludeTeamId && other.id === excludeTeamId) continue;
+      for (const om of other.members || []) {
+        if (seen.has((om.id || "").toLowerCase())) {
+          return { ok: false, message: `Student ID "${om.id}" is already assigned to ${other.name} (${other.id}).` };
+        }
+      }
+    }
+    return { ok: true, resolved };
+  };
+
   const handleManualCreate = (e) => {
     e.preventDefault();
     const id = form.id.trim();
@@ -168,9 +203,12 @@ export function TeamsManager({ event, updateEvent, notify }) {
       return notify("That Team ID already exists.");
     }
     const count = Math.max(1, Math.min(10, Number(form.memberCount) || 4));
-    const members = Array.from({ length: count }, (_, i) => ({
-      id: `${id}-M${i + 1}`,
-      name: form.memberNames[i]?.trim() || `Member ${i + 1}`,
+    const check = validateUniqueMemberIds(form.members.slice(0, count), id);
+    if (!check.ok) return notify(check.message);
+
+    const members = check.resolved.map((m) => ({
+      id: m.id,
+      name: m.name,
       pin: String(Math.floor(1000 + Math.random() * 9000)),
     }));
     const newTeam = {
@@ -185,7 +223,18 @@ export function TeamsManager({ event, updateEvent, notify }) {
     updateEvent((prev) => ({ ...prev, teams: [...(prev.teams || []), newTeam] }));
     notify(`Team ${newTeam.id} registered.`);
     setShowAddModal(false);
-    setForm({ id: "", name: "", password: "team123", memberCount: 4, memberNames: ["", "", "", ""] });
+    setForm({
+      id: "",
+      name: "",
+      password: "team123",
+      memberCount: 4,
+      members: [
+        { id: "", name: "" },
+        { id: "", name: "" },
+        { id: "", name: "" },
+        { id: "", name: "" },
+      ],
+    });
   };
 
   const openEditModal = (team) => {
@@ -197,7 +246,10 @@ export function TeamsManager({ event, updateEvent, notify }) {
       name: team.name || team.id,
       password: team.password || "team123",
       memberCount: count,
-      memberNames: Array.from({ length: count }, (_, i) => members[i]?.name || ""),
+      members: Array.from({ length: count }, (_, i) => ({
+        id: members[i]?.id || "",
+        name: members[i]?.name || "",
+      })),
     });
   };
 
@@ -205,15 +257,17 @@ export function TeamsManager({ event, updateEvent, notify }) {
     e.preventDefault();
     if (!editingTeamId || !editForm) return;
     const count = Math.max(1, Math.min(10, Number(editForm.memberCount) || 1));
+    const check = validateUniqueMemberIds(editForm.members.slice(0, count), editingTeamId, editingTeamId);
+    if (!check.ok) return notify(check.message);
 
     updateEvent((prev) => ({
       ...prev,
       teams: (prev.teams || []).map((t) => {
         if (t.id !== editingTeamId) return t;
         const existingMembers = t.members || [];
-        const updatedMembers = Array.from({ length: count }, (_, i) => ({
-          id: existingMembers[i]?.id || `${t.id}-M${i + 1}`,
-          name: editForm.memberNames[i]?.trim() || `Member ${i + 1}`,
+        const updatedMembers = check.resolved.map((m, i) => ({
+          id: m.id,
+          name: m.name,
           pin: existingMembers[i]?.pin || String(Math.floor(1000 + Math.random() * 9000)),
         }));
         return {
@@ -406,8 +460,8 @@ export function TeamsManager({ event, updateEvent, notify }) {
 
               <div className="mgmt-members-list">
                 {(t.members || []).map((m, idx) => (
-                  <span className="member-chip" key={m.id || idx}>
-                    <i>{idx + 1}.</i> {m.name}
+                  <span className="member-chip" key={m.id || idx} title={`ID: ${m.id}`}>
+                    <i>{idx + 1}.</i> {m.name} <i>({m.id})</i>
                   </span>
                 ))}
               </div>
@@ -536,21 +590,34 @@ export function TeamsManager({ event, updateEvent, notify }) {
                     value={form.memberCount}
                     onChange={(e) => {
                       const count = Math.max(1, Math.min(10, Number(e.target.value) || 1));
-                      setForm({ ...form, memberCount: count, memberNames: Array.from({ length: count }, (_, i) => form.memberNames[i] || "") });
+                      setForm({
+                        ...form,
+                        memberCount: count,
+                        members: Array.from({ length: count }, (_, i) => form.members[i] || { id: "", name: "" }),
+                      });
                     }}
                   />
                 </div>
               </div>
-              <label>Member Names</label>
-              <div className="verify-fields">
-                {form.memberNames.map((name, i) => (
-                  <div key={i}>
+              <label>Members (Student ID is unique · Names can repeat)</label>
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "6px" }}>
+                {form.members.map((m, i) => (
+                  <div key={i} className="verify-fields" style={{ margin: 0, gap: "8px" }}>
                     <input
-                      value={name}
+                      value={m.id}
                       onChange={(e) => {
-                        const copy = [...form.memberNames];
-                        copy[i] = e.target.value;
-                        setForm({ ...form, memberNames: copy });
+                        const copy = [...form.members];
+                        copy[i] = { ...copy[i], id: e.target.value };
+                        setForm({ ...form, members: copy });
+                      }}
+                      placeholder={`Student ID (e.g. 23-5000${i + 1}-1)`}
+                    />
+                    <input
+                      value={m.name}
+                      onChange={(e) => {
+                        const copy = [...form.members];
+                        copy[i] = { ...copy[i], name: e.target.value };
+                        setForm({ ...form, members: copy });
                       }}
                       placeholder={`Member ${i + 1} Name`}
                     />
@@ -620,22 +687,31 @@ export function TeamsManager({ event, updateEvent, notify }) {
                       setEditForm({
                         ...editForm,
                         memberCount: count,
-                        memberNames: Array.from({ length: count }, (_, i) => editForm.memberNames[i] || ""),
+                        members: Array.from({ length: count }, (_, i) => editForm.members[i] || { id: "", name: "" }),
                       });
                     }}
                   />
                 </div>
               </div>
-              <label>Member Names</label>
-              <div className="verify-fields">
-                {editForm.memberNames.map((name, i) => (
-                  <div key={i}>
+              <label>Members (Student ID is unique · Names can repeat)</label>
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "6px" }}>
+                {editForm.members.map((m, i) => (
+                  <div key={i} className="verify-fields" style={{ margin: 0, gap: "8px" }}>
                     <input
-                      value={name}
+                      value={m.id}
                       onChange={(e) => {
-                        const copy = [...editForm.memberNames];
-                        copy[i] = e.target.value;
-                        setEditForm({ ...editForm, memberNames: copy });
+                        const copy = [...editForm.members];
+                        copy[i] = { ...copy[i], id: e.target.value };
+                        setEditForm({ ...editForm, members: copy });
+                      }}
+                      placeholder={`Student ID (e.g. 23-5000${i + 1}-1)`}
+                    />
+                    <input
+                      value={m.name}
+                      onChange={(e) => {
+                        const copy = [...editForm.members];
+                        copy[i] = { ...copy[i], name: e.target.value };
+                        setEditForm({ ...editForm, members: copy });
                       }}
                       placeholder={`Member ${i + 1} Name`}
                     />
