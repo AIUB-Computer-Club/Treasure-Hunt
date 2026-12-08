@@ -235,7 +235,7 @@ export function RiddleBank({ event, updateEvent, notify }) {
               </div>
               <h3>{r.title}</h3>
               <div className="riddle-location">
-                <span>📍 Location / Anchor:</span> <b>{r.location}</b>
+                <span>📍 Place QR at:</span> <b>{r.location}</b>
               </div>
               <p className="riddle-body-preview">{r.content}</p>
               <div className="riddle-card-actions">
@@ -284,11 +284,13 @@ export function RiddleBank({ event, updateEvent, notify }) {
                   </select>
                 </div>
                 <div style={{ gridColumn: "1 / -1" }}>
-                  <label>Physical Location / Target</label>
-                  <input
+                  <label>QR Placement Location (Printed on ✂ cut-off strip for organizers)</label>
+                  <textarea
+                    className="riddle-edit"
+                    style={{ minHeight: "52px" }}
                     value={form.location}
                     onChange={(e) => setForm({ ...form, location: e.target.value })}
-                    placeholder="e.g. Building D 3rd Floor"
+                    placeholder="e.g. Annex 4, 3rd Floor — under the notice board edge beside Room 4302"
                     required
                   />
                 </div>

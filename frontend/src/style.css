@@ -856,80 +856,263 @@
   font-size: 9px;
 }
 
-/* Printable QR Center */
-.printable-qr-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 20px;
-}
-
-.print-checkpoint-card {
-  margin: 0;
-  padding: 20px;
-  text-align: center;
-  border: 2px dashed #cbd5e1;
-  border-radius: 16px;
-  background: #fff;
-}
-
-.print-card-header {
+/* Printable QR Center — 6-per-A4 Cut-Sheet Layout */
+.qr-toolbar-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid #f1f5f9;
-  padding-bottom: 8px;
-  margin-bottom: 12px;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
-.print-brand-tag {
-  font-size: 7px;
-  font-weight: 800;
-  letter-spacing: 1px;
-  color: #64748b;
+.qr-team-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #f1f5f9;
 }
 
-.print-team-tag {
-  font-size: 9px;
-  font-weight: 800;
-  color: #c05a20;
-  background: #fff1dc;
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-
-.print-mission-badge {
-  font-size: 8px;
-  font-weight: 800;
-  letter-spacing: 1px;
-  color: #f29140;
-  margin-bottom: 4px;
-}
-
-.print-location-name {
-  font: 800 16px Manrope;
-  color: #0f172a;
-  margin: 4px 0;
-}
-
-.print-puzzle-title {
-  font-size: 9px;
-  color: #64748b;
-  display: block;
-  margin-bottom: 12px;
-}
-
-.print-qr-canvas-wrap {
-  display: inline-block;
-  padding: 10px;
-  background: #fff;
+.qr-team-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  margin-bottom: 10px;
+  background: #f8fafc;
+  color: #475569;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  transition: all 0.15s;
 }
 
-.print-token-row code {
+.qr-team-pill:hover {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+}
+
+.qr-team-pill.selected {
+  background: #fff1dc;
+  border-color: #f29140;
+  color: #9a3412;
+}
+
+.qr-team-pill.partial {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.qr-stale-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+  display: inline-block;
+}
+
+.qr-individual-picker {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.qr-checklist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.qr-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.qr-check-item.checked {
+  border-color: #f29140;
+  background: #fffaf3;
+}
+
+.qr-check-item input {
+  margin-top: 2px;
+  accent-color: #ed683c;
+}
+
+.qr-check-item b {
+  display: block;
+  font-size: 10px;
+  color: #1e293b;
+}
+
+.qr-check-item small {
+  display: block;
   font-size: 9px;
   color: #64748b;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.a4-sheets-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.a4-sheet-caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.a4-sheet-caption b {
+  color: #1e293b;
+}
+
+.a4-print-page {
+  width: min(760px, 100%);
+  margin: 0 auto;
+  background: #fff;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(3, minmax(310px, 1fr));
+  border-top: 1.5px solid #94a3b8;
+  border-left: 1.5px solid #94a3b8;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+}
+
+.a4-qr-card {
+  position: relative;
+  border-right: 1.5px solid #94a3b8;
+  border-bottom: 1.5px solid #94a3b8;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.a4-qr-card-empty {
+  background: #fafafa;
+}
+
+.a4-card-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  opacity: 0.7;
+}
+
+.a4-card-remove:hover {
+  opacity: 1;
+  background: #fee2e2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.a4-sticker-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 12px 10px;
+  text-align: center;
+}
+
+.a4-event-title {
+  font: 800 13px/1.2 Manrope, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: #0f172a;
+  margin-bottom: 6px;
+  max-width: 92%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.a4-qr-box canvas {
+  width: 158px !important;
+  height: 158px !important;
+  display: block;
+}
+
+.a4-cut-divider {
+  border-top: 1.5px dashed #64748b;
+  position: relative;
+  height: 0;
+  margin: 0;
+}
+
+.a4-cut-divider span {
+  position: absolute;
+  top: -7px;
+  left: 12px;
+  background: #fff;
+  padding: 0 6px;
+  font: 800 8px/14px Manrope, sans-serif;
+  letter-spacing: 0.6px;
+  color: #64748b;
+}
+
+.a4-cutoff-strip {
+  padding: 11px 14px 9px;
+  min-height: 94px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+  background: #fff;
+}
+
+.a4-place-eyebrow {
+  font: 800 8px/1 Manrope, sans-serif;
+  letter-spacing: 0.8px;
+  color: #c05a20;
+  margin-bottom: 3px;
+}
+
+.a4-place-location {
+  font: 800 11.5px/1.32 Manrope, sans-serif;
+  color: #0f172a;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.a4-org-meta {
+  font: 700 9px/1.2 Manrope, sans-serif;
+  color: #64748b;
+  margin-top: 5px;
 }
 
 /* Modal Overlay & Box */
@@ -969,24 +1152,57 @@
   margin-top: 20px;
 }
 
-/* Print Styles */
+/* Print Styles — Exact A4 2x3 (6 QRs per sheet) */
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 7mm;
+  }
+  body {
+    background: #fff !important;
+  }
   .no-print, .sidebar, .topbar, .admin-tabs-nav, .admin-banner-card {
     display: none !important;
   }
-  .main-area {
+  .main-area, .content, .admin-portal-wrapper, .qr-print-container {
     margin: 0 !important;
-  }
-  .content {
     padding: 0 !important;
+    max-width: none !important;
+    min-height: 0 !important;
   }
-  .printable-qr-grid {
+  .a4-sheets-wrapper {
+    gap: 0 !important;
+  }
+  .a4-sheet-block {
+    page-break-after: always;
+    break-after: page;
+  }
+  .a4-sheet-block:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  .a4-print-page {
+    width: 196mm !important;
+    height: 282mm !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
     grid-template-columns: repeat(2, 1fr) !important;
-    gap: 15px !important;
+    grid-template-rows: repeat(3, 1fr) !important;
   }
-  .print-checkpoint-card {
-    page-break-inside: avoid;
-    border: 1px solid #000 !important;
+  .a4-qr-card-empty {
+    background: #fff !important;
+  }
+  .a4-qr-box canvas {
+    width: 47mm !important;
+    height: 47mm !important;
+  }
+  .a4-cutoff-strip {
+    min-height: 28mm !important;
+    padding: 3mm 4mm 2.5mm !important;
+  }
+  .a4-place-location {
+    font-size: 10.5pt !important;
+    line-height: 1.3 !important;
   }
 }
 

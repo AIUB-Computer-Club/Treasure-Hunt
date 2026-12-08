@@ -708,16 +708,26 @@ function Stat({ icon, label, value, detail }) {
 }
 
 function Scanner({ stages, currentTeam, completeStage, setPage }) {
-  const [manualToken, setManualToken] = useState("");
   const [scanResult, setScanResult] = useState(null);
   const [camera, setCamera] = useState(false);
+  const completeStageRef = useRef(completeStage);
+  completeStageRef.current = completeStage;
 
   useEffect(() => {
     if (!camera) return;
-    const scanner = new Html5QrcodeScanner("qr-reader", { fps: 10, qrbox: { width: 230, height: 230 }, rememberLastUsedCamera: true }, false);
+    let handled = false;
+    const scanner = new Html5QrcodeScanner(
+      "qr-reader",
+      { fps: 10, qrbox: { width: 230, height: 230 }, rememberLastUsedCamera: true },
+      false
+    );
     scanner.render(
       (decoded) => {
-        setManualToken(decoded.includes("token=") ? new URL(decoded).searchParams.get("token") : decoded);
+        if (handled) return;
+        handled = true;
+        const raw = decoded.includes("token=") ? new URL(decoded).searchParams.get("token") : decoded;
+        const result = completeStageRef.current(raw);
+        setScanResult(result);
         setCamera(false);
         scanner.clear().catch(() => {});
       },
@@ -727,12 +737,6 @@ function Scanner({ stages, currentTeam, completeStage, setPage }) {
       scanner.clear().catch(() => {});
     };
   }, [camera]);
-
-  const submit = () => {
-    const token = manualToken.includes("token=") ? new URL(manualToken).searchParams.get("token") : manualToken;
-    const result = completeStage(token);
-    setScanResult(result);
-  };
 
   const doneCount = currentTeam?.completed?.length || 0;
 
@@ -765,20 +769,18 @@ function Scanner({ stages, currentTeam, completeStage, setPage }) {
                 <div className="scan-frame"><span>▦</span></div>
                 <b>Ready to scan?</b>
                 <small>Allow camera access when your browser asks. Works 100% offline!</small>
-                <button className="primary-btn" onClick={() => setCamera(true)}>Open camera scanner</button>
+                <button
+                  className="primary-btn"
+                  onClick={() => {
+                    setScanResult(null);
+                    setCamera(true);
+                  }}
+                >
+                  Open camera scanner
+                </button>
               </div>
             )}
           </div>
-          <div className="or-divider"><span>OR ENTER TOKEN MANUALLY</span></div>
-          <input
-            className="token-input"
-            value={manualToken}
-            onChange={(e) => setManualToken(e.target.value)}
-            placeholder="Enter the checkpoint token or scan payload"
-          />
-          <button className="primary-btn full-btn" onClick={submit} disabled={!manualToken}>
-            Verify checkpoint <span>→</span>
-          </button>
           {scanResult && (
             <div className={`scan-feedback ${scanResult.ok ? "good" : "bad"}`}>
               {scanResult.ok ? "✓" : "!"} {scanResult.message}
