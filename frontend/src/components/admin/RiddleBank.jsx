@@ -10,13 +10,14 @@ export function RiddleBank({ event, updateEvent, notify }) {
   const [autoCount, setAutoCount] = useState(1);
   const [missionError, setMissionError] = useState("");
 
-  const [showAddModal, setShowAddModal] = useState(false);
+  const [showRiddleModal, setShowRiddleModal] = useState(false);
+  const [editingRiddleId, setEditingRiddleId] = useState(null);
+  const [riddleError, setRiddleError] = useState("");
   const [form, setForm] = useState({
     title: "",
     missionId: missions[0]?.id || 1,
     location: "",
     content: "",
-    answer: "",
   });
 
   const handleAddCustomMission = (e) => {
@@ -71,41 +72,91 @@ export function RiddleBank({ event, updateEvent, notify }) {
     (r) => selectedMissionId === 0 || Number(r.missionId) === Number(selectedMissionId)
   );
 
+  const normalizeRiddle = (str) => String(str || "").trim().replace(/\s+/g, " ").toLowerCase();
+
   const openCreateRiddle = () => {
+    setEditingRiddleId(null);
+    setRiddleError("");
     setForm({
       title: "",
       missionId: selectedMissionId || missions[0]?.id || 1,
       location: "",
       content: "",
-      answer: "",
     });
-    setShowAddModal(true);
+    setShowRiddleModal(true);
   };
 
-  const handleCreateRiddle = (e) => {
+  const openEditRiddle = (r) => {
+    setEditingRiddleId(r.id);
+    setRiddleError("");
+    setForm({
+      title: r.title || "",
+      missionId: Number(r.missionId) || missions[0]?.id || 1,
+      location: r.location || "",
+      content: r.content || "",
+    });
+    setShowRiddleModal(true);
+  };
+
+  const handleSaveRiddle = (e) => {
     e.preventDefault();
-    if (!form.title.trim() || !form.content.trim()) {
-      notify("Title and Riddle text are required.");
+    const content = form.content.trim();
+    const location = form.location.trim();
+    if (!content || !location) {
+      setRiddleError("Riddle text and Answer Location are required.");
       return;
     }
 
-    const nextId = `RID-${Date.now().toString().slice(-5)}`;
-    const newRiddle = {
-      id: nextId,
-      missionId: Number(form.missionId),
-      title: form.title.trim(),
-      location: form.location.trim() || "Campus",
-      content: form.content.trim(),
-      answer: form.answer.trim().toUpperCase(),
-    };
+    const normIncoming = normalizeRiddle(content);
+    const duplicate = riddles.find(
+      (r) => r.id !== editingRiddleId && normalizeRiddle(r.content) === normIncoming
+    );
+    if (duplicate) {
+      const msg = "Duplicate riddle detected — this exact riddle already exists in the Riddle Bank.";
+      setRiddleError(msg);
+      notify(msg);
+      return;
+    }
 
-    updateEvent((prev) => ({
-      ...prev,
-      riddleBank: [...(prev.riddleBank || []), newRiddle],
-    }));
+    const fallbackTitle = content.length > 36 ? `${content.slice(0, 35)}…` : content;
+    const resolvedTitle = form.title.trim() || fallbackTitle;
 
-    notify(`Riddle "${newRiddle.title}" added.`);
-    setShowAddModal(false);
+    if (editingRiddleId) {
+      updateEvent((prev) => ({
+        ...prev,
+        riddleBank: (prev.riddleBank || []).map((r) =>
+          r.id === editingRiddleId
+            ? {
+                ...r,
+                missionId: Number(form.missionId),
+                title: resolvedTitle,
+                location,
+                content,
+              }
+            : r
+        ),
+      }));
+      notify("Riddle updated.");
+    } else {
+      const nextId = `RID-${Date.now().toString().slice(-5)}`;
+      const newRiddle = {
+        id: nextId,
+        missionId: Number(form.missionId),
+        title: resolvedTitle,
+        location,
+        content,
+        answer: "",
+      };
+      updateEvent((prev) => ({
+        ...prev,
+        riddleBank: [...(prev.riddleBank || []), newRiddle],
+      }));
+      notify("Riddle added to bank.");
+    }
+
+    setRiddleError("");
+    setEditingRiddleId(null);
+    setShowRiddleModal(false);
   };
 
   const handleDeleteRiddle = (id) => {
@@ -233,41 +284,67 @@ export function RiddleBank({ event, updateEvent, notify }) {
                 </span>
                 <span className="points-tag">1 PT</span>
               </div>
-              <h3>{r.title}</h3>
+              <h3>{r.title || `📍 ${r.location}`}</h3>
               <div className="riddle-location">
                 <span>📍 Answer / QR Spot:</span> <b>{r.location}</b>
               </div>
               <p className="riddle-body-preview">{r.content}</p>
               <div className="riddle-card-actions">
                 <small className="riddle-id-tag">{r.id}</small>
-                <button className="text-button-danger" onClick={() => handleDeleteRiddle(r.id)}>
-                  Delete
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <button
+                    type="button"
+                    className="outline-btn btn-small"
+                    onClick={() => openEditRiddle(r)}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button-danger"
+                    onClick={() => handleDeleteRiddle(r.id)}
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             </div>
           );
         })}
       </div>
 
-      {showAddModal && (
+      {showRiddleModal && (
         <div className="modal-overlay">
           <div className="modal-box">
             <div className="card-heading">
               <div>
-                <span className="eyebrow">NEW CHALLENGE</span>
-                <h2>Add to Riddle Bank</h2>
+                <span className="eyebrow">{editingRiddleId ? "UPDATE CHALLENGE" : "NEW CHALLENGE"}</span>
+                <h2>{editingRiddleId ? "Edit Riddle" : "Add to Riddle Bank"}</h2>
               </div>
-              <button className="close-btn" onClick={() => setShowAddModal(false)}>✕</button>
+              <button
+                className="close-btn"
+                onClick={() => {
+                  setShowRiddleModal(false);
+                  setEditingRiddleId(null);
+                  setRiddleError("");
+                }}
+              >
+                ✕
+              </button>
             </div>
-            <form onSubmit={handleCreateRiddle}>
+            {riddleError && (
+              <div className="inline-toast" style={{ marginBottom: "12px" }}>
+                {riddleError}
+              </div>
+            )}
+            <form onSubmit={handleSaveRiddle}>
               <div className="verify-fields">
                 <div>
-                  <label>Challenge Title</label>
+                  <label>Short Title (Optional)</label>
                   <input
                     value={form.title}
                     onChange={(e) => setForm({ ...form, title: e.target.value })}
-                    placeholder="e.g. Animation Anagram"
-                    required
+                    placeholder="Leave blank to auto-fill from riddle"
                   />
                 </div>
                 <div>
@@ -290,7 +367,10 @@ export function RiddleBank({ event, updateEvent, notify }) {
                 className="riddle-edit"
                 style={{ marginBottom: "14px" }}
                 value={form.content}
-                onChange={(e) => setForm({ ...form, content: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, content: e.target.value });
+                  setRiddleError("");
+                }}
                 placeholder="Write the clue whose answer is the location below..."
                 required
               />
@@ -300,14 +380,29 @@ export function RiddleBank({ event, updateEvent, notify }) {
                 className="riddle-edit"
                 style={{ minHeight: "52px" }}
                 value={form.location}
-                onChange={(e) => setForm({ ...form, location: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, location: e.target.value });
+                  setRiddleError("");
+                }}
                 placeholder="e.g. Annex 4, 3rd Floor — under the notice board edge beside Room 4302"
                 required
               />
 
               <div className="token-line modal-actions">
-                <button className="primary-btn" type="submit">Save to Bank</button>
-                <button className="outline-btn" type="button" onClick={() => setShowAddModal(false)}>Cancel</button>
+                <button className="primary-btn" type="submit">
+                  {editingRiddleId ? "Save Changes" : "Save to Bank"}
+                </button>
+                <button
+                  className="outline-btn"
+                  type="button"
+                  onClick={() => {
+                    setShowRiddleModal(false);
+                    setEditingRiddleId(null);
+                    setRiddleError("");
+                  }}
+                >
+                  Cancel
+                </button>
               </div>
             </form>
           </div>
