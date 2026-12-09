@@ -765,7 +765,7 @@
 /* Teams & Device Lock */
 .teams-cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 16px;
 }
 
@@ -774,30 +774,58 @@
   padding: 18px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .team-mgmt-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
 }
 
 .team-mgmt-title {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
+  min-width: 0;
 }
 
 .team-mgmt-title h3 {
   font: 800 14px Manrope;
   margin: 0;
   color: #1e293b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.team-mgmt-title small {
-  font-size: 9px;
+.team-mgmt-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.team-mgmt-actions .count-pill {
+  white-space: nowrap;
+}
+
+.team-creds-line {
+  font-size: 10px;
   color: #64748b;
+  background: #f8fafc;
+  border: 1px solid #eef2f6;
+  border-radius: 7px;
+  padding: 5px 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-creds-line code {
+  font-weight: 700;
+  color: #334155;
 }
 
 .mgmt-members-list {

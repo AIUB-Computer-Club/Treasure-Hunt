@@ -615,7 +615,7 @@ export function TeamsManager({ event, updateEvent, notify }) {
           <h1>Participants & Teams</h1>
           <p>Import solo registrations via CSV, auto-generate random teams, and manage single-device bindings.</p>
         </div>
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "nowrap", flexShrink: 0 }}>
           <button className="outline-btn" onClick={() => setCsvModalOpen(true)}>
             📤 Import CSV
           </button>
@@ -626,31 +626,6 @@ export function TeamsManager({ event, updateEvent, notify }) {
             title="Download compact, Ctrl+F searchable A4 PDF for participants"
           >
             {isExportingPdf ? "Generating PDF..." : "📄 Team Grouping PDF"}
-          </button>
-          <button
-            className="outline-btn"
-            onClick={handleExportTeamsBackup}
-            disabled={teams.length === 0}
-            title="Save full teams backup (.json) before a test run so you can restore the exact same teams later"
-          >
-            💾 Export Backup
-          </button>
-          <button
-            className="outline-btn"
-            onClick={() => backupInputRef.current?.click()}
-            title="Restore teams from a previously exported .json backup"
-          >
-            📂 Restore Backup
-          </button>
-          <input
-            ref={backupInputRef}
-            type="file"
-            accept=".json,application/json"
-            style={{ display: "none" }}
-            onChange={handleRestoreTeamsBackup}
-          />
-          <button className="outline-btn" onClick={handleExportCsv} disabled={teams.length === 0}>
-            📥 Credentials CSV
           </button>
           <button className="primary-btn" onClick={() => setShowAddModal(true)}>
             + Add Team
@@ -741,54 +716,91 @@ export function TeamsManager({ event, updateEvent, notify }) {
         )}
       </div>
 
-      {/* Bulk Selection Bar */}
-      {teams.length > 0 && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "16px",
-            padding: "12px 18px",
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: "10px",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className={`filter-btn ${selectedTeamIds.size === teams.length ? "active" : ""}`}
-              onClick={selectedTeamIds.size === teams.length ? clearTeamSelection : selectAllTeams}
-            >
-              {selectedTeamIds.size === teams.length
-                ? `✓ All Selected (${teams.length})`
-                : `Select All Teams (${teams.length})`}
-            </button>
-            {selectedTeamIds.size > 0 && (
-              <button type="button" className="filter-btn" onClick={clearTeamSelection}>
-                Clear ({selectedTeamIds.size})
+      {/* Bulk Selection & Backup Tools Bar */}
+      <div
+        className="card"
+        style={{
+          marginBottom: "16px",
+          padding: "12px 18px",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "10px",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          {teams.length > 0 && (
+            <>
+              <button
+                type="button"
+                className={`filter-btn ${selectedTeamIds.size === teams.length ? "active" : ""}`}
+                onClick={selectedTeamIds.size === teams.length ? clearTeamSelection : selectAllTeams}
+              >
+                {selectedTeamIds.size === teams.length
+                  ? `✓ All Selected (${teams.length})`
+                  : `Select All Teams (${teams.length})`}
               </button>
-            )}
-          </div>
+              {selectedTeamIds.size > 0 && (
+                <button type="button" className="filter-btn" onClick={clearTeamSelection}>
+                  Clear ({selectedTeamIds.size})
+                </button>
+              )}
+              <button
+                type="button"
+                className="outline-btn btn-small"
+                style={{
+                  borderColor: selectedTeamIds.size > 0 ? "#fca5a5" : undefined,
+                  color: selectedTeamIds.size > 0 ? "#b91c1c" : undefined,
+                  background: selectedTeamIds.size > 0 ? "#fef2f2" : undefined,
+                }}
+                disabled={selectedTeamIds.size === 0}
+                onClick={() => {
+                  setDeleteConfirmText("");
+                  setShowBulkDeleteModal(true);
+                }}
+              >
+                🗑️ Delete Selected ({selectedTeamIds.size})
+              </button>
+            </>
+          )}
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
           <button
             type="button"
             className="outline-btn btn-small"
-            style={{
-              borderColor: selectedTeamIds.size > 0 ? "#fca5a5" : undefined,
-              color: selectedTeamIds.size > 0 ? "#b91c1c" : undefined,
-              background: selectedTeamIds.size > 0 ? "#fef2f2" : undefined,
-            }}
-            disabled={selectedTeamIds.size === 0}
-            onClick={() => {
-              setDeleteConfirmText("");
-              setShowBulkDeleteModal(true);
-            }}
+            onClick={handleExportTeamsBackup}
+            disabled={teams.length === 0}
+            title="Save full teams backup (.json) before a test run so you can restore the exact same teams later"
           >
-            🗑️ Delete Selected ({selectedTeamIds.size})
+            💾 Export Backup
+          </button>
+          <button
+            type="button"
+            className="outline-btn btn-small"
+            onClick={() => backupInputRef.current?.click()}
+            title="Restore teams from a previously exported .json backup"
+          >
+            📂 Restore Backup
+          </button>
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: "none" }}
+            onChange={handleRestoreTeamsBackup}
+          />
+          <button
+            type="button"
+            className="outline-btn btn-small"
+            onClick={handleExportCsv}
+            disabled={teams.length === 0}
+          >
+            📥 Credentials CSV
           </button>
         </div>
-      )}
+      </div>
 
       {/* Teams Grid */}
       <div className="teams-cards-grid">
@@ -808,15 +820,12 @@ export function TeamsManager({ event, updateEvent, notify }) {
                     checked={isSelected}
                     onChange={() => toggleSelectTeam(t.id)}
                     title={`Select ${t.id}`}
-                    style={{ accentColor: "#ed683c", width: "16px", height: "16px", cursor: "pointer" }}
+                    style={{ accentColor: "#ed683c", width: "16px", height: "16px", cursor: "pointer", flexShrink: 0 }}
                   />
-                  <span className="team-mini-avatar">{t.name[0]}</span>
-                  <div>
-                    <h3>{t.name}</h3>
-                    <small>ID: <code>{t.id}</code> · PW: <code>{t.password}</code></small>
-                  </div>
+                  <span className="team-mini-avatar" style={{ flexShrink: 0 }}>{t.name[0]}</span>
+                  <h3>{t.name}</h3>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <div className="team-mgmt-actions">
                   <span className="count-pill">{(t.members || []).length} MEMBERS</span>
                   <button
                     type="button"
@@ -836,6 +845,10 @@ export function TeamsManager({ event, updateEvent, notify }) {
                     Delete
                   </button>
                 </div>
+              </div>
+
+              <div className="team-creds-line">
+                ID: <code>{t.id}</code> · PW: <code>{t.password}</code>
               </div>
 
               <div className="mgmt-members-list">
