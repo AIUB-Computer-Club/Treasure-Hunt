@@ -53,6 +53,7 @@ export function TeamsManager({ event, updateEvent, notify }) {
   const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [showRemoved, setShowRemoved] = useState(false);
   const backupInputRef = useRef(null);
 
   useEffect(() => {
@@ -702,16 +703,44 @@ export function TeamsManager({ event, updateEvent, notify }) {
         )}
 
         {removedPool.length > 0 && (
-          <div style={{ marginTop: "12px", fontSize: "11px", color: "#64748b" }}>
-            <b>Removed ({removedPool.length}):</b>{" "}
-            {removedPool.map((p) => (
-              <span key={p.id} style={{ marginRight: "10px" }}>
-                {p.name} ({p.id}){" "}
-                <button className="text-button" onClick={() => handleRestoreParticipant(p.id)}>
-                  Restore
-                </button>
-              </span>
-            ))}
+          <div style={{ marginTop: "12px", paddingTop: "10px", borderTop: "1px solid #f1f5f9", fontSize: "11px", color: "#64748b" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <b>Removed ({removedPool.length})</b>
+              <button
+                type="button"
+                className="outline-btn btn-small"
+                onClick={() => setShowRemoved((v) => !v)}
+              >
+                {showRemoved ? "Hide" : "Show"}
+              </button>
+              <button
+                type="button"
+                className="text-button-danger"
+                style={{ fontSize: "10px" }}
+                onClick={() => {
+                  updateEvent((prev) => ({
+                    ...prev,
+                    participants: (prev.participants || []).filter((p) => p.status !== "removed"),
+                  }));
+                  setShowRemoved(false);
+                  notify(`Cleared ${removedPool.length} removed participant(s).`);
+                }}
+              >
+                Clear Removed
+              </button>
+            </div>
+            {showRemoved && (
+              <div style={{ marginTop: "8px", maxHeight: "140px", overflowY: "auto", lineHeight: 1.7 }}>
+                {removedPool.map((p) => (
+                  <span key={p.id} style={{ marginRight: "10px" }}>
+                    {p.name} ({p.id}){" "}
+                    <button className="text-button" onClick={() => handleRestoreParticipant(p.id)}>
+                      Restore
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
