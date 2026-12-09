@@ -448,7 +448,7 @@ export function TeamsManager({ event, updateEvent, notify }) {
         doc.setFont("helvetica", "bold");
         doc.setFontSize(7.5);
         doc.setTextColor(192, 90, 32);
-        doc.text("TEAM GROUPING ROSTER · SEARCHABLE PARTICIPANT SHEET", marginX, 11);
+        doc.text("TEAM GROUPING ROSTER · PARTICIPANT SHEET", marginX, 11);
 
         doc.setFontSize(14);
         doc.setTextColor(15, 23, 42);
