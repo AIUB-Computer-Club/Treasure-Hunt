@@ -19,6 +19,8 @@ function App() {
   const [adminMode, setAdminMode] = useState(false);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
   const [pendingSyncCount, setPendingSyncCount] = useState(() => loadQueue().filter((s) => !s.synced).length);
+  const [unlockBanner, setUnlockBanner] = useState("");
+  const [clockNow, setClockNow] = useState(() => Date.now());
 
   useEffect(() => saveStore(store), [store]);
   useEffect(() => {
@@ -461,6 +463,36 @@ function App() {
   const brandSubtitle = isAdmin ? "ACC ORGANIZER" : activeEvent?.subtitle || "AIUB COMPUTER CLUB";
   const brandLogo = isAdmin ? "/brand/acc-logo.png" : activeEvent?.logoDataUrl || "/brand/acc-logo.png";
 
+  const gameClock = activeEvent?.gameClock;
+  useEffect(() => {
+    if (isAdmin || gameClock?.status !== "running") return;
+    const t = setInterval(() => setClockNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [isAdmin, gameClock?.status]);
+
+  let countdownDisplay = "";
+  if (!isAdmin && gameClock && (gameClock.status === "running" || gameClock.status === "paused")) {
+    const durSec = Math.max(1, Number(gameClock.durationMinutes) || 60) * 60;
+    let elapsed = 0;
+    if (gameClock.status === "running" && gameClock.startedAt) {
+      elapsed = Math.floor((clockNow - gameClock.startedAt) / 1000) - (gameClock.pauseElapsedSeconds || 0);
+    } else if (gameClock.status === "paused" && gameClock.pausedAt && gameClock.startedAt) {
+      elapsed = Math.floor((gameClock.pausedAt - gameClock.startedAt) / 1000) - (gameClock.pauseElapsedSeconds || 0);
+    }
+    const rem = Math.max(0, durSec - Math.max(0, elapsed));
+    countdownDisplay = `${String(Math.floor(rem / 60)).padStart(2, "0")}:${String(rem % 60).padStart(2, "0")}`;
+  }
+
+  const topbarStatusLabel = !activeEvent
+    ? "STANDBY"
+    : gameClock?.status === "idle"
+    ? "STANDBY"
+    : gameClock?.status === "paused"
+    ? "PAUSED"
+    : gameClock?.status === "finished"
+    ? "ENDED"
+    : "LIVE";
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -485,14 +517,22 @@ function App() {
           </>
         ) : (
           <>
-            <SideButton active={page === "dashboard"} onClick={() => setPage("dashboard")} icon="⌂">
+            <SideButton
+              active={page === "dashboard"}
+              onClick={() => setPage("dashboard")}
+              icon="⌂"
+            >
               Dashboard
             </SideButton>
-            <SideButton active={page === "scan"} onClick={() => setPage("scan")} icon="▦">
+            <SideButton
+              active={page === "scan"}
+              onClick={() => {
+                setUnlockBanner("");
+                setPage("scan");
+              }}
+              icon="▦"
+            >
               Scan QR code
-            </SideButton>
-            <SideButton active={page === "leaderboard"} onClick={() => setPage("leaderboard")} icon="♛">
-              Leaderboard
             </SideButton>
           </>
         )}
@@ -514,15 +554,16 @@ function App() {
             <b>{brandTitle}</b>
           </div>
           <div className="event-label">
-            <span className="live-dot"></span> {activeEvent ? "EVENT IN PROGRESS" : "STANDBY"}
+            <span className="live-dot"></span> {topbarStatusLabel}
+            {countdownDisplay && <span className="player-timer-pill">⏱ {countdownDisplay}</span>}
           </div>
           <button
             className={`sync-pill ${isOnline ? (pendingSyncCount > 0 ? "syncing" : "online") : "offline"}`}
             onClick={triggerSync}
-            title="Click to sync offline scans with leaderboard"
+            title="Click to sync offline scans"
           >
             <span className="dot"></span>
-            {isOnline ? (pendingSyncCount > 0 ? `Syncing (${pendingSyncCount})` : "Live (Synced)") : `Offline (${pendingSyncCount} saved)`}
+            {isOnline ? (pendingSyncCount > 0 ? `Sync (${pendingSyncCount})` : "Synced") : `Offline (${pendingSyncCount})`}
           </button>
           <div className="profile">
             <div className="avatar">{isAdmin ? "A" : currentTeam?.name?.[0] || "T"}</div>
@@ -563,14 +604,12 @@ function App() {
               stages={playerStagesFor(activeEvent, currentTeam)}
               currentTeam={currentTeam}
               completeStage={completeStage}
+              onScanSuccess={(res) => {
+                setUnlockBanner(res.message);
+                setPage("dashboard");
+                window.scrollTo?.({ top: 0, behavior: "smooth" });
+              }}
               setPage={setPage}
-            />
-          ) : page === "leaderboard" ? (
-            <Leaderboard
-              eventId={activeEvent.id}
-              teams={leaderboard}
-              scoreFor={currentScoreFor}
-              missions={activeEvent.missions || []}
             />
           ) : (
             <Dashboard
@@ -578,11 +617,39 @@ function App() {
               stages={playerStagesFor(activeEvent, currentTeam)}
               score={currentScoreFor(currentTeam)}
               gameClock={activeEvent.gameClock}
+              unlockBanner={unlockBanner}
+              onDismissBanner={() => setUnlockBanner("")}
               onToggleReady={setTeamReady}
-              setPage={setPage}
+              setPage={(nextPage) => {
+                if (nextPage === "scan") setUnlockBanner("");
+                setPage(nextPage);
+              }}
             />
           )}
         </div>
+        {!isAdmin && activeEvent && (
+          <nav className="mobile-bottom-nav" aria-label="Player navigation">
+            <button
+              type="button"
+              className={`mobile-nav-btn ${page !== "scan" ? "active" : ""}`}
+              onClick={() => setPage("dashboard")}
+            >
+              <span>⌂</span>
+              <small>Dashboard</small>
+            </button>
+            <button
+              type="button"
+              className={`mobile-nav-btn ${page === "scan" ? "active" : ""}`}
+              onClick={() => {
+                setUnlockBanner("");
+                setPage("scan");
+              }}
+            >
+              <span>▦</span>
+              <small>Scan QR</small>
+            </button>
+          </nav>
+        )}
         {toast && <div className="toast">{toast}</div>}
       </main>
     </div>
@@ -691,7 +758,7 @@ function Login({ activeEvent, adminMode, setAdminMode, loginId, setLoginId, pass
   );
 }
 
-function Dashboard({ team, stages, score, gameClock, onToggleReady, setPage }) {
+function Dashboard({ team, stages, score, gameClock, unlockBanner, onDismissBanner, onToggleReady, setPage }) {
   if (!team) return <div className="panel">Team not found. Please log out and sign in again.</div>;
   const total = stages.length;
   const done = (team.completed || []).length;
@@ -703,11 +770,17 @@ function Dashboard({ team, stages, score, gameClock, onToggleReady, setPage }) {
 
   return (
     <>
+      {unlockBanner && (
+        <div className="unlock-banner">
+          <span>🎉 {unlockBanner}</span>
+          <button type="button" onClick={onDismissBanner} aria-label="Dismiss">✕</button>
+        </div>
+      )}
       <div className="page-intro">
         <div>
           <span className="eyebrow">YOUR MISSION STARTS HERE</span>
           <h1>
-            Welcome, {team.name.split(" ")[0]} <span className="wave">✦</span>
+            Welcome, {team.name} <span className="wave">✦</span>
           </h1>
           <p>Stay sharp, work together and follow every clue to the treasure.</p>
         </div>
@@ -720,9 +793,9 @@ function Dashboard({ team, stages, score, gameClock, onToggleReady, setPage }) {
         </div>
       </div>
       <div className="stat-grid">
-        <Stat icon="⌖" label="Current mission" value={`${Math.min(done + 1, total)} / ${total}`} detail="Keep moving forward" />
-        <Stat icon="✓" label="Completed" value={`${done} / ${total}`} detail="Missions cleared" />
-        <Stat icon="♛" label="Your points" value={score} detail="1 point per mission" />
+        <Stat icon="⌖" label="Mission" value={`${Math.min(done + 1, total)} / ${total}`} detail="Keep moving" />
+        <Stat icon="✓" label="Cleared" value={`${done} / ${total}`} detail="Missions" />
+        <Stat icon="♛" label="Points" value={score} detail="1 pt each" />
       </div>
       <div className="dashboard-grid">
         <section className="card next-card">
@@ -773,7 +846,7 @@ function Dashboard({ team, stages, score, gameClock, onToggleReady, setPage }) {
                 ) : (
                   <button
                     type="button"
-                    className="primary-btn"
+                    className="primary-btn ready-cta-btn"
                     onClick={() => onToggleReady?.(true)}
                   >
                     ✓ Mark Team Ready
@@ -858,7 +931,7 @@ function Stat({ icon, label, value, detail }) {
   );
 }
 
-function Scanner({ stages, currentTeam, completeStage, setPage }) {
+function Scanner({ stages, currentTeam, completeStage, onScanSuccess, setPage }) {
   const [scanResult, setScanResult] = useState(null);
   const [camera, setCamera] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -866,6 +939,8 @@ function Scanner({ stages, currentTeam, completeStage, setPage }) {
   const handledRef = useRef(false);
   const completeStageRef = useRef(completeStage);
   completeStageRef.current = completeStage;
+  const onScanSuccessRef = useRef(onScanSuccess);
+  onScanSuccessRef.current = onScanSuccess;
 
   const stopCamera = async () => {
     const inst = qrInstanceRef.current;
@@ -918,8 +993,12 @@ function Scanner({ stages, currentTeam, completeStage, setPage }) {
           if (decoded.includes("token=")) raw = new URL(decoded).searchParams.get("token") || decoded;
         } catch {}
         const result = completeStageRef.current(raw);
-        setScanResult(result);
         stopCamera();
+        if (result?.ok && onScanSuccessRef.current) {
+          onScanSuccessRef.current(result);
+        } else {
+          setScanResult(result);
+        }
       };
 
       const scanConfig = {
