@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Html5QrcodeScanner } from "html5-qrcode";
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from "html5-qrcode";
 import { QRCodeCanvas } from "qrcode.react";
 import { createVictoryProof } from "./core/crypto.js";
 import { scoreFor, processScan } from "./core/stateMachine.js";
@@ -287,6 +287,18 @@ function App() {
       return;
     }
 
+    // Request camera permission immediately inside the login tap gesture (required by iOS Safari & avoids mid-race popups on Android)
+    let cameraPermPromise = null;
+    if (navigator.mediaDevices?.getUserMedia) {
+      cameraPermPromise = navigator.mediaDevices
+        .getUserMedia({ video: { facingMode: { ideal: "environment" } } })
+        .then((stream) => {
+          stream.getTracks().forEach((t) => t.stop());
+          return { ok: true };
+        })
+        .catch((err) => ({ ok: false, name: err?.name || "" }));
+    }
+
     try {
       const res = await fetch("/api/auth.php?action=team-login", {
         method: "POST",
@@ -305,6 +317,12 @@ function App() {
         setPage("dashboard");
         setPassword("");
         loadGameFromServer();
+        if (cameraPermPromise) {
+          const camRes = await cameraPermPromise;
+          if (!camRes.ok) {
+            notify("Camera permission blocked. On iPhone, open in Safari (not Messenger/WhatsApp) and allow Camera.");
+          }
+        }
       } else {
         notify(body.error || "Team ID or password is incorrect.");
       }
@@ -840,33 +858,99 @@ function Stat({ icon, label, value, detail }) {
 function Scanner({ stages, currentTeam, completeStage, setPage }) {
   const [scanResult, setScanResult] = useState(null);
   const [camera, setCamera] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const qrInstanceRef = useRef(null);
+  const handledRef = useRef(false);
   const completeStageRef = useRef(completeStage);
   completeStageRef.current = completeStage;
 
+  const stopCamera = async () => {
+    const inst = qrInstanceRef.current;
+    qrInstanceRef.current = null;
+    setCamera(false);
+    setStarting(false);
+    if (inst) {
+      try {
+        if (inst.isScanning) await inst.stop();
+      } catch {}
+      try {
+        inst.clear();
+      } catch {}
+    }
+  };
+
   useEffect(() => {
-    if (!camera) return;
-    let handled = false;
-    const scanner = new Html5QrcodeScanner(
-      "qr-reader",
-      { fps: 10, qrbox: { width: 230, height: 230 }, rememberLastUsedCamera: true },
-      false
-    );
-    scanner.render(
-      (decoded) => {
-        if (handled) return;
-        handled = true;
-        const raw = decoded.includes("token=") ? new URL(decoded).searchParams.get("token") : decoded;
+    return () => {
+      const inst = qrInstanceRef.current;
+      qrInstanceRef.current = null;
+      if (inst) {
+        try {
+          if (inst.isScanning) inst.stop().then(() => inst.clear()).catch(() => {});
+          else inst.clear();
+        } catch {}
+      }
+    };
+  }, []);
+
+  const startCamera = async () => {
+    if (starting || camera) return;
+    setScanResult(null);
+    setStarting(true);
+    setCamera(true);
+    handledRef.current = false;
+
+    try {
+      const qr = new Html5Qrcode("qr-reader", {
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        useBarCodeDetectorIfSupported: true,
+        verbose: false,
+      });
+      qrInstanceRef.current = qr;
+
+      const onDecoded = (decoded) => {
+        if (handledRef.current) return;
+        handledRef.current = true;
+        let raw = decoded;
+        try {
+          if (decoded.includes("token=")) raw = new URL(decoded).searchParams.get("token") || decoded;
+        } catch {}
         const result = completeStageRef.current(raw);
         setScanResult(result);
-        setCamera(false);
-        scanner.clear().catch(() => {});
-      },
-      () => {}
-    );
-    return () => {
-      scanner.clear().catch(() => {});
-    };
-  }, [camera]);
+        stopCamera();
+      };
+
+      const scanConfig = {
+        fps: 12,
+        qrbox: { width: 230, height: 230 },
+        aspectRatio: 1.0,
+      };
+
+      try {
+        await qr.start({ facingMode: "environment" }, scanConfig, onDecoded, () => {});
+      } catch (envErr) {
+        // Fallback if device has only front camera or rejects exact constraint
+        const cams = await Html5Qrcode.getCameras().catch(() => []);
+        if (cams.length > 0) {
+          const back = cams.find((c) => /back|rear|environment/i.test(c.label)) || cams[cams.length - 1];
+          await qr.start(back.id, scanConfig, onDecoded, () => {});
+        } else {
+          throw envErr;
+        }
+      }
+      setStarting(false);
+    } catch (err) {
+      await stopCamera();
+      const msg = String(err?.message || err || "");
+      const isInAppOrDenied =
+        /NotAllowedError|Permission|denied|not allowed/i.test(msg);
+      setScanResult({
+        ok: false,
+        message: isInAppOrDenied
+          ? "Camera permission blocked. On iPhone: open this link in Safari (not Messenger/WhatsApp in-app browser) and allow Camera in Settings."
+          : `Could not open camera (${msg || "unknown error"}).`,
+      });
+    }
+  };
 
   const doneCount = currentTeam?.completed?.length || 0;
 
@@ -892,25 +976,30 @@ function Scanner({ stages, currentTeam, completeStage, setPage }) {
             </div>
           </div>
           <div className="scanner-window">
-            {camera ? (
-              <div id="qr-reader" />
-            ) : (
+            <div
+              id="qr-reader"
+              style={{
+                width: "100%",
+                maxWidth: "360px",
+                display: camera ? "block" : "none",
+              }}
+            />
+            {!camera && (
               <div className="scanner-placeholder">
                 <div className="scan-frame"><span>▦</span></div>
                 <b>Ready to scan?</b>
-                <small>Allow camera access when your browser asks. Works 100% offline!</small>
-                <button
-                  className="primary-btn"
-                  onClick={() => {
-                    setScanResult(null);
-                    setCamera(true);
-                  }}
-                >
-                  Open camera scanner
+                <small>Works 100% offline! On iPhone, use Safari for camera access.</small>
+                <button className="primary-btn" onClick={startCamera} disabled={starting}>
+                  {starting ? "Opening camera..." : "Open camera scanner"}
                 </button>
               </div>
             )}
           </div>
+          {camera && (
+            <button className="outline-btn full-btn" type="button" onClick={stopCamera}>
+              ✕ Close Camera
+            </button>
+          )}
           {scanResult && (
             <div className={`scan-feedback ${scanResult.ok ? "good" : "bad"}`}>
               {scanResult.ok ? "✓" : "!"} {scanResult.message}
