@@ -407,7 +407,31 @@ export function TeamsManager({ event, updateEvent, notify }) {
     setDeleteConfirmText("");
   };
 
-  const handleExportGroupingPdf = () => {
+  const loadLogoForPdf = (src) =>
+    new Promise((resolve) => {
+      if (!src) return resolve(null);
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        try {
+          const c = document.createElement("canvas");
+          c.width = img.naturalWidth || 200;
+          c.height = img.naturalHeight || 80;
+          c.getContext("2d").drawImage(img, 0, 0);
+          resolve({
+            dataUrl: c.toDataURL("image/png"),
+            width: c.width,
+            height: c.height,
+          });
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+
+  const handleExportGroupingPdf = async () => {
     if (teams.length === 0 || isExportingPdf) return;
     setIsExportingPdf(true);
 
@@ -419,6 +443,10 @@ export function TeamsManager({ event, updateEvent, notify }) {
           .replace(/[\u2013\u2014]/g, "-")
           .replace(/[^\x20-\x7E\xA0-\xFF]/g, " ");
 
+      const logo =
+        (await loadLogoForPdf("/brand/jarvis-logo.jpg")) ||
+        (event.logoDataUrl ? await loadLogoForPdf(event.logoDataUrl) : null);
+
       const doc = new jsPDF({
         orientation: "portrait",
         unit: "mm",
@@ -428,31 +456,42 @@ export function TeamsManager({ event, updateEvent, notify }) {
 
       const pageW = 210;
       const marginX = 12;
-      const headerBottomY = 23;
+      const headerBottomY = 23.5;
       const gapX = 6;
       const gapY = 3.5;
       const colW = (pageW - marginX * 2 - gapX) / 2; // 90 mm
-      const rowH = 42.5; // 6 rows * 42.5 + 5 * 3.5 = 272.5 mm -> fits A4 cleanly
+      const rowH = 42.3;
 
       const pages = [];
       for (let i = 0; i < teams.length; i += 12) {
         pages.push(teams.slice(i, i + 12));
       }
 
-      const eventTitle = toPdfSafe((event.title || "TREASURE HUNT").toUpperCase());
+      const rawTitle = toPdfSafe((event.title || "JARVIS 5.0").toUpperCase());
+      const headerTitle = rawTitle.includes("TREASURE")
+        ? rawTitle
+        : `${rawTitle} - TREASURE HUNT`;
 
       pages.forEach((pageTeams, pageIdx) => {
         if (pageIdx > 0) doc.addPage("a4", "portrait");
+
+        let textX = marginX;
+        if (logo && logo.height > 0) {
+          const logoH = 10.5;
+          const logoW = Math.min(34, (logo.width / logo.height) * logoH);
+          doc.addImage(logo.dataUrl, "PNG", marginX, 8, logoW, logoH, undefined, "FAST");
+          textX = marginX + logoW + 3.5;
+        }
 
         // Header
         doc.setFont("helvetica", "bold");
         doc.setFontSize(7.5);
         doc.setTextColor(192, 90, 32);
-        doc.text("TEAM GROUPING ROSTER · PARTICIPANT SHEET", marginX, 11);
+        doc.text("SEGMENT: TREASURE HUNT · TEAM GROUPING ROSTER", textX, 11.5);
 
-        doc.setFontSize(14);
+        doc.setFontSize(13.5);
         doc.setTextColor(15, 23, 42);
-        doc.text(eventTitle, marginX, 18);
+        doc.text(headerTitle, textX, 17.5);
 
         doc.setFont("helvetica", "normal");
         doc.setFontSize(8.5);
@@ -460,13 +499,13 @@ export function TeamsManager({ event, updateEvent, notify }) {
         doc.text(
           `Page ${pageIdx + 1} of ${pages.length} · ${teams.length} Teams`,
           pageW - marginX,
-          18,
+          17.5,
           { align: "right" }
         );
 
         doc.setDrawColor(226, 232, 240);
         doc.setLineWidth(0.4);
-        doc.line(marginX, 20.5, pageW - marginX, 20.5);
+        doc.line(marginX, 20.8, pageW - marginX, 20.8);
 
         pageTeams.forEach((team, slot) => {
           const col = slot % 2;
