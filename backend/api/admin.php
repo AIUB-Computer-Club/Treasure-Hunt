@@ -436,4 +436,31 @@ if ($action === 'deactivate-events') {
     json_response(['ok' => true]);
 }
 
+if ($action === 'reset-progress') {
+    require_admin_role('super');
+    $eventId = trim($input['eventId'] ?? '');
+    if (!$eventId) {
+        json_response(['ok' => false, 'error' => 'eventId required.'], 400);
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('DELETE FROM team_completions WHERE event_id = ?')->execute([$eventId]);
+        $pdo->prepare('DELETE FROM verified_finishes WHERE event_id = ?')->execute([$eventId]);
+        $pdo->prepare('DELETE FROM penalties WHERE event_id = ?')->execute([$eventId]);
+        $pdo->prepare('UPDATE teams SET ready_at = NULL, device_id = NULL, device_model = NULL, bound_at = NULL WHERE event_id = ?')->execute([$eventId]);
+        $pdo->prepare("UPDATE events SET clock_status = 'idle', clock_started_at = NULL, clock_paused_at = NULL, pause_elapsed_seconds = 0 WHERE id = ?")->execute([$eventId]);
+        $pdo->commit();
+
+        $savedRow = $pdo->prepare('SELECT * FROM events WHERE id = ?');
+        $savedRow->execute([$eventId]);
+        $row = $savedRow->fetch();
+        $resetEvent = $row ? load_full_event($pdo, $row) : null;
+        json_response(['ok' => true, 'event' => $resetEvent]);
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        json_response(['ok' => false, 'error' => 'Failed to reset event progress.'], 500);
+    }
+}
+
 json_response(['ok' => false, 'error' => 'Unknown admin action.'], 400);

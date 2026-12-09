@@ -82,7 +82,13 @@ export function AdminPortal({
 
       <div className="admin-tab-content">
         {activeTab === "radar" && (
-          <LiveRadar event={editingEvent} onSelectForVerification={handleSelectForVerification} />
+          <LiveRadar
+            event={editingEvent}
+            updateEvent={updateEditingEvent}
+            adminRole={effectiveRole}
+            notify={notify}
+            onSelectForVerification={handleSelectForVerification}
+          />
         )}
 
         {activeTab === "verify" && (

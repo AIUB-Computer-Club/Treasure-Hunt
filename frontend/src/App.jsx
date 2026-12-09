@@ -87,9 +87,12 @@ function App() {
       setStore((prev) => {
         const existingEv = prev.events.find((e) => e.id === srvEv.id);
         const pendingQueue = loadQueue().filter((q) => !q.synced);
+        const isStandbyReset =
+          srvEv.gameClock?.status === "idle" &&
+          (srvEv.teams || []).every((st) => (st.completed || []).length === 0);
         const mergedTeams = (srvEv.teams || []).map((srvTeam) => {
           const localTeam = existingEv?.teams?.find((t) => t.id === srvTeam.id);
-          if (!localTeam) return srvTeam;
+          if (!localTeam || isStandbyReset) return srvTeam;
           const pendingStages = pendingQueue
             .filter((q) => q.teamId === srvTeam.id)
             .map((q) => q.stageId);

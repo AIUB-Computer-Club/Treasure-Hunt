@@ -1,8 +1,11 @@
 import React, { useState } from "react";
 import { scoreFor } from "../../core/stateMachine.js";
 
-export function LiveRadar({ event, onSelectForVerification }) {
+export function LiveRadar({ event, updateEvent, adminRole = "super", notify, onSelectForVerification }) {
   const [filter, setFilter] = useState("all");
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState("");
+  const [isResetting, setIsResetting] = useState(false);
 
   const teams = event.teams || [];
   const missions = event.missions || [];
@@ -45,6 +48,43 @@ export function LiveRadar({ event, onSelectForVerification }) {
   const readyCount = teamList.filter((t) => t.isReady).length;
   const notReadyCount = teamList.length - readyCount;
 
+  const handleResetProgress = async (e) => {
+    e.preventDefault();
+    if (resetConfirmText.trim().toUpperCase() !== "RESET" || isResetting) return;
+    setIsResetting(true);
+    try {
+      const res = await fetch("/api/admin.php?action=reset-progress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventId: event.id }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body?.ok) {
+        if (body.event) {
+          updateEvent?.(() => body.event);
+        } else {
+          updateEvent?.((prev) => ({
+            ...prev,
+            teams: (prev.teams || []).map((t) => ({ ...t, completed: [], readyAt: null, riddleOverrides: {} })),
+            verifiedFinishes: {},
+            penalties: {},
+            deviceBindings: {},
+            gameClock: { ...(prev.gameClock || {}), status: "idle", startedAt: null, pausedAt: null, pauseElapsedSeconds: 0 },
+          }));
+        }
+        notify?.("Test run progress reset! Ready for a fresh start.");
+        setShowResetModal(false);
+        setResetConfirmText("");
+      } else {
+        notify?.(body?.error || "Could not reset progress.");
+      }
+    } catch {
+      notify?.("Network error while resetting progress.");
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
   return (
     <div className="radar-container">
       <div className="page-intro">
@@ -61,19 +101,34 @@ export function LiveRadar({ event, onSelectForVerification }) {
         </div>
       </div>
 
-      <div className="radar-filter-bar">
-        <button className={`filter-btn ${filter === "all" ? "active" : ""}`} onClick={() => setFilter("all")}>
-          All Teams ({teams.length})
-        </button>
-        <button className={`filter-btn ${filter === "not_ready" ? "active" : ""}`} onClick={() => setFilter("not_ready")}>
-          Not Ready ({notReadyCount})
-        </button>
-        <button className={`filter-btn ${filter === "active" ? "active" : ""}`} onClick={() => setFilter("active")}>
-          Racing ({racingCount})
-        </button>
-        <button className={`filter-btn ${filter === "finished" ? "active" : ""}`} onClick={() => setFilter("finished")}>
-          Finished 🏆 ({finishedCount})
-        </button>
+      <div className="radar-filter-bar" style={{ justifyContent: "space-between" }}>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <button className={`filter-btn ${filter === "all" ? "active" : ""}`} onClick={() => setFilter("all")}>
+            All Teams ({teams.length})
+          </button>
+          <button className={`filter-btn ${filter === "not_ready" ? "active" : ""}`} onClick={() => setFilter("not_ready")}>
+            Not Ready ({notReadyCount})
+          </button>
+          <button className={`filter-btn ${filter === "active" ? "active" : ""}`} onClick={() => setFilter("active")}>
+            Racing ({racingCount})
+          </button>
+          <button className={`filter-btn ${filter === "finished" ? "active" : ""}`} onClick={() => setFilter("finished")}>
+            Finished 🏆 ({finishedCount})
+          </button>
+        </div>
+        {adminRole === "super" && teams.length > 0 && (
+          <button
+            type="button"
+            className="outline-btn btn-small"
+            style={{ borderColor: "#fca5a5", color: "#b91c1c", background: "#fef2f2" }}
+            onClick={() => {
+              setResetConfirmText("");
+              setShowResetModal(true);
+            }}
+          >
+            🔄 Reset Game Progress
+          </button>
+        )}
       </div>
 
       {teams.length === 0 ? (
@@ -150,6 +205,58 @@ export function LiveRadar({ event, onSelectForVerification }) {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {showResetModal && (
+        <div className="modal-overlay">
+          <div className="modal-box">
+            <div className="card-heading">
+              <div>
+                <span className="eyebrow" style={{ color: "#b91c1c" }}>TEST RUN CLEANUP</span>
+                <h2>Reset Game Progress?</h2>
+              </div>
+              <button className="close-btn" onClick={() => setShowResetModal(false)}>✕</button>
+            </div>
+            <div className="warning-box" style={{ background: "#fef2f2", borderColor: "#fecaca", color: "#991b1b" }}>
+              <b>What gets reset vs. kept:</b>
+              <p>
+                Wipes all team mission completions, scores, ready-checks, device locks, penalties, finish verifications, and resets the clock to Standby.
+              </p>
+              <small style={{ color: "#047857", fontWeight: 700 }}>
+                ✓ Keeps all Teams, Passwords, Missions, Riddles, Allocations, and printed QR codes!
+              </small>
+            </div>
+            <form onSubmit={handleResetProgress}>
+              <label style={{ display: "block", fontSize: "11px", fontWeight: 700, marginBottom: "6px" }}>
+                Type <code>RESET</code> to confirm:
+              </label>
+              <input
+                className="token-input"
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+                placeholder="Type RESET"
+                autoFocus
+              />
+              <div className="token-line modal-actions">
+                <button
+                  type="submit"
+                  className="primary-btn"
+                  style={{ background: "#dc2626", boxShadow: "none" }}
+                  disabled={resetConfirmText.trim().toUpperCase() !== "RESET" || isResetting}
+                >
+                  {isResetting ? "Resetting..." : "Reset Progress Now"}
+                </button>
+                <button
+                  type="button"
+                  className="outline-btn"
+                  onClick={() => setShowResetModal(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>
