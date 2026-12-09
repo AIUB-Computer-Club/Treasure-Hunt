@@ -36,10 +36,12 @@ function App() {
   const saveTimerRef = useRef(null);
 
   const loadAdminFromServer = async () => {
+    if (saveTimerRef.current) return;
     try {
       const res = await fetch("/api/admin.php?action=bootstrap");
       if (!res.ok) return;
       const body = await res.json();
+      if (saveTimerRef.current) return;
       if (body?.ok && Array.isArray(body.events)) {
         setStore((prev) => ({
           events: body.events,
@@ -124,6 +126,7 @@ function App() {
           body: JSON.stringify({ event: ev }),
         });
         const body = await res.json().catch(() => ({}));
+        saveTimerRef.current = null;
         if (res.ok && body?.ok && body.event) {
           // Sync any newly assigned DB mission IDs back quietly
           setStore((prev) => ({
@@ -132,6 +135,7 @@ function App() {
           }));
         }
       } catch {
+        saveTimerRef.current = null;
         // Ignore transient offline error
       }
     }, 500);
@@ -308,12 +312,43 @@ function App() {
   };
 
   useEffect(() => {
-    if (user?.role !== "team" || activeEvent?.gameClock?.status !== "idle") return;
+    if (!user) return;
     const poll = setInterval(() => {
-      if (navigator.onLine) loadGameFromServer();
-    }, 4000);
+      if (!navigator.onLine || document.visibilityState === "hidden") return;
+      if (user.role === "admin") loadAdminFromServer();
+      else if (user.role === "team") loadGameFromServer();
+    }, 5000);
     return () => clearInterval(poll);
-  }, [user?.role, activeEvent?.gameClock?.status]);
+  }, [user?.role]);
+
+  const setTeamReady = async (isReady) => {
+    if (!activeEvent || !currentTeam) return;
+    const optimisticAt = isReady ? Date.now() : null;
+    updateEventById(activeEvent.id, (ev) => ({
+      ...ev,
+      teams: (ev.teams || []).map((t) =>
+        t.id === currentTeam.id ? { ...t, readyAt: optimisticAt } : t
+      ),
+    }));
+    try {
+      const res = await fetch("/api/game.php?action=set-ready", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ready: isReady }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body?.ok) {
+        updateEventById(activeEvent.id, (ev) => ({
+          ...ev,
+          teams: (ev.teams || []).map((t) =>
+            t.id === currentTeam.id ? { ...t, readyAt: body.readyAt } : t
+          ),
+        }));
+      }
+    } catch {
+      notify("Offline: ready status will sync once reconnected.");
+    }
+  };
 
   // Build player-facing stages from activeEvent missions + allocations + riddleBank
   const playerStagesFor = (ev, team) => {
@@ -468,7 +503,12 @@ function App() {
         <div className="content">
           {isAdmin ? (
             page === "leaderboard" ? (
-              <Leaderboard teams={leaderboard} scoreFor={currentScoreFor} missions={editingEvent?.missions || []} />
+              <Leaderboard
+                eventId={editingEvent?.id}
+                teams={leaderboard}
+                scoreFor={currentScoreFor}
+                missions={editingEvent?.missions || []}
+              />
             ) : (
               <AdminPortal
                 user={user}
@@ -493,13 +533,19 @@ function App() {
               setPage={setPage}
             />
           ) : page === "leaderboard" ? (
-            <Leaderboard teams={leaderboard} scoreFor={currentScoreFor} missions={activeEvent.missions || []} />
+            <Leaderboard
+              eventId={activeEvent.id}
+              teams={leaderboard}
+              scoreFor={currentScoreFor}
+              missions={activeEvent.missions || []}
+            />
           ) : (
             <Dashboard
               team={currentTeam}
               stages={playerStagesFor(activeEvent, currentTeam)}
               score={currentScoreFor(currentTeam)}
               gameClock={activeEvent.gameClock}
+              onToggleReady={setTeamReady}
               setPage={setPage}
             />
           )}
@@ -612,13 +658,14 @@ function Login({ activeEvent, adminMode, setAdminMode, loginId, setLoginId, pass
   );
 }
 
-function Dashboard({ team, stages, score, gameClock, setPage }) {
+function Dashboard({ team, stages, score, gameClock, onToggleReady, setPage }) {
   if (!team) return <div className="panel">Team not found. Please log out and sign in again.</div>;
   const total = stages.length;
   const done = (team.completed || []).length;
   const next = stages.find((s) => !(team.completed || []).includes(s.id));
   const isWaitingKickoff = gameClock?.status === "idle" && done === 0;
   const isFinished = total > 0 && done >= total;
+  const isReady = Boolean(team.readyAt);
   const victoryProof = isFinished ? createVictoryProof(team, team.completed, team.finishedAt || Date.now()) : "";
 
   return (
@@ -654,8 +701,52 @@ function Dashboard({ team, stages, score, gameClock, setPage }) {
             <span className="clue-icon">{isWaitingKickoff ? "⏱" : "✧"}</span>
           </div>
           {isWaitingKickoff ? (
-            <div className="riddle-text">
-              Your team is checked in! Mission 1 will unlock automatically here as soon as the organizers start the hunt.
+            <div>
+              <div className="riddle-text">
+                Your team is checked in! Mission 1 will unlock automatically here as soon as the organizers start the hunt.
+              </div>
+              <div
+                style={{
+                  marginTop: "14px",
+                  padding: "14px 16px",
+                  borderRadius: "12px",
+                  background: isReady ? "#ecfdf5" : "#fffbeb",
+                  border: `1px solid ${isReady ? "#a7f3d0" : "#fde68a"}`,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "12px",
+                  flexWrap: "wrap",
+                }}
+              >
+                <div>
+                  <b style={{ fontSize: "13px", color: isReady ? "#065f46" : "#92400e", display: "block" }}>
+                    {isReady ? "✓ Team Ready!" : "Are all team members gathered?"}
+                  </b>
+                  <small style={{ fontSize: "11px", color: isReady ? "#047857" : "#b45309" }}>
+                    {isReady
+                      ? "Organizers can see you're ready. Hang tight for kickoff!"
+                      : "Tap Ready so the organizers know your team is set to start."}
+                  </small>
+                </div>
+                {isReady ? (
+                  <button
+                    type="button"
+                    className="outline-btn btn-small"
+                    onClick={() => onToggleReady?.(false)}
+                  >
+                    Not Ready Yet
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary-btn"
+                    onClick={() => onToggleReady?.(true)}
+                  >
+                    ✓ Mark Team Ready
+                  </button>
+                )}
+              </div>
             </div>
           ) : next ? (
             <>
@@ -826,15 +917,60 @@ function Scanner({ stages, currentTeam, completeStage, setPage }) {
   );
 }
 
-function Leaderboard({ teams, scoreFor, missions }) {
-  const total = missions.length;
+function Leaderboard({ eventId, teams, scoreFor, missions }) {
+  const [liveRows, setLiveRows] = useState(null);
+  const [liveTotal, setLiveTotal] = useState(null);
+  const [lastUpdated, setLastUpdated] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    const fetchLive = async () => {
+      if (!navigator.onLine) return;
+      try {
+        const qs = eventId ? `?eventId=${encodeURIComponent(eventId)}` : "";
+        const res = await fetch(`/api/leaderboard.php${qs}`);
+        if (!res.ok) return;
+        const body = await res.json();
+        if (active && body?.ok && Array.isArray(body.leaderboard)) {
+          setLiveRows(body.leaderboard);
+          setLiveTotal(body.totalMissions ?? missions.length);
+          setLastUpdated(Date.now());
+        }
+      } catch {
+        // Offline: keep fallback
+      }
+    };
+
+    fetchLive();
+    const timer = setInterval(fetchLive, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [eventId, missions.length]);
+
+  const total = liveTotal ?? missions.length;
+  const rows = liveRows
+    ? liveRows
+    : teams.map((t, i) => ({
+        rank: i + 1,
+        id: t.id,
+        name: t.name,
+        completedCount: (t.completed || []).length,
+        totalMissions: missions.length,
+        points: scoreFor(t),
+      }));
+
   return (
     <>
       <div className="page-intro">
         <div>
           <span className="eyebrow">THE RACE TO THE TREASURE</span>
           <h1>Leaderboard</h1>
-          <p>See how every team is performing in the hunt.</p>
+          <p>
+            See how every team is performing in the hunt.
+            {lastUpdated ? " · Auto-updating live every 5s" : ""}
+          </p>
         </div>
         <div className="stage-chip">LIVE RANKING</div>
       </div>
@@ -844,7 +980,7 @@ function Leaderboard({ teams, scoreFor, missions }) {
             <h2>Team standings</h2>
             <p>Ranked by points and completed missions.</p>
           </div>
-          <span className="count-pill">{teams.length} TEAMS</span>
+          <span className="count-pill">{rows.length} TEAMS</span>
         </div>
         <div className="table-scroll">
           <table>
@@ -858,17 +994,19 @@ function Leaderboard({ teams, scoreFor, missions }) {
               </tr>
             </thead>
             <tbody>
-              {teams.map((t, i) => {
-                const done = (t.completed || []).length;
+              {rows.map((t, i) => {
+                const done = t.completedCount ?? 0;
+                const rowTotal = t.totalMissions ?? total;
+                const isDone = rowTotal > 0 && done >= rowTotal;
                 return (
                   <tr key={t.id}>
-                    <td><span className={`rank rank-${i + 1}`}>{String(i + 1).padStart(2, "0")}</span></td>
+                    <td><span className={`rank rank-${i + 1}`}>{String(t.rank ?? i + 1).padStart(2, "0")}</span></td>
                     <td><b>{t.name}</b><small>{t.id}</small></td>
-                    <td>{done} / {total}</td>
-                    <td><b>{scoreFor(t)}</b></td>
+                    <td>{done} / {rowTotal}</td>
+                    <td><b>{t.points}</b></td>
                     <td>
-                      <span className={`table-status ${total > 0 && done >= total ? "finished" : "playing"}`}>
-                        {total > 0 && done >= total ? "Completed" : "In progress"}
+                      <span className={`table-status ${isDone ? "finished" : "playing"}`}>
+                        {isDone ? "Completed" : "In progress"}
                       </span>
                     </td>
                   </tr>

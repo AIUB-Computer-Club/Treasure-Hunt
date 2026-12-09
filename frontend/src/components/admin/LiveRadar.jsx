@@ -8,6 +8,8 @@ export function LiveRadar({ event, onSelectForVerification }) {
   const missions = event.missions || [];
   const verifiedFinishes = event.verifiedFinishes || {};
   const penalties = event.penalties || {};
+  const deviceBindings = event.deviceBindings || {};
+  const isIdle = (event.gameClock?.status || "idle") === "idle";
 
   const teamList = teams.map((t) => {
     const total = missions.length;
@@ -15,6 +17,8 @@ export function LiveRadar({ event, onSelectForVerification }) {
     const isFinished = (total > 0 && done >= total) || !!verifiedFinishes[t.id];
     const score = scoreFor(t, missions, penalties);
     const verification = verifiedFinishes[t.id] || null;
+    const isReady = Boolean(t.readyAt);
+    const isBound = Boolean(deviceBindings[t.id]);
 
     return {
       team: t,
@@ -23,11 +27,14 @@ export function LiveRadar({ event, onSelectForVerification }) {
       score,
       isFinished,
       verification,
+      isReady,
+      isBound,
       percent: total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0,
     };
   });
 
   const filtered = teamList.filter((item) => {
+    if (filter === "not_ready") return !item.isReady;
     if (filter === "active") return !item.isFinished && item.done > 0;
     if (filter === "finished") return item.isFinished;
     return true;
@@ -35,17 +42,20 @@ export function LiveRadar({ event, onSelectForVerification }) {
 
   const finishedCount = teamList.filter((t) => t.isFinished).length;
   const racingCount = teamList.filter((t) => !t.isFinished && t.done > 0).length;
+  const readyCount = teamList.filter((t) => t.isReady).length;
+  const notReadyCount = teamList.length - readyCount;
 
   return (
     <div className="radar-container">
       <div className="page-intro">
         <div>
-          <span className="eyebrow">REAL-TIME MONITOR</span>
+          <span className="eyebrow">REAL-TIME MONITOR · AUTO-REFRESHES EVERY 5S</span>
           <h1>Live Team Radar</h1>
-          <p>Watch team progress across all {missions.length} configured missions.</p>
+          <p>Watch readiness and mission progress across all {missions.length} configured missions.</p>
         </div>
         <div className="radar-stat-pills">
           <span className="stat-pill"><b>{teams.length}</b> Teams</span>
+          <span className="stat-pill text-green"><b>{readyCount}/{teams.length}</b> Ready</span>
           <span className="stat-pill text-orange"><b>{racingCount}</b> Racing</span>
           <span className="stat-pill text-green"><b>{finishedCount}</b> Finished</span>
         </div>
@@ -54,6 +64,9 @@ export function LiveRadar({ event, onSelectForVerification }) {
       <div className="radar-filter-bar">
         <button className={`filter-btn ${filter === "all" ? "active" : ""}`} onClick={() => setFilter("all")}>
           All Teams ({teams.length})
+        </button>
+        <button className={`filter-btn ${filter === "not_ready" ? "active" : ""}`} onClick={() => setFilter("not_ready")}>
+          Not Ready ({notReadyCount})
         </button>
         <button className={`filter-btn ${filter === "active" ? "active" : ""}`} onClick={() => setFilter("active")}>
           Racing ({racingCount})
@@ -70,7 +83,7 @@ export function LiveRadar({ event, onSelectForVerification }) {
         </div>
       ) : (
         <div className="radar-grid">
-          {filtered.map(({ team, done, total, score, isFinished, verification, percent }) => (
+          {filtered.map(({ team, done, total, score, isFinished, verification, isReady, isBound, percent }) => (
             <div className={`card radar-team-card ${isFinished ? "team-finished" : ""}`} key={team.id}>
               <div className="radar-team-top">
                 <div className="team-badge">
@@ -80,8 +93,21 @@ export function LiveRadar({ event, onSelectForVerification }) {
                     <small>{team.id} · {(team.members || []).length} Members</small>
                   </div>
                 </div>
-                <div className="score-badge">
-                  <b>{score} {score === 1 ? "PT" : "PTS"}</b>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  {(isIdle || done === 0) && (
+                    <span
+                      className="status-badge"
+                      style={{
+                        background: isReady ? "#ecfdf5" : isBound ? "#fffbeb" : "#fef2f2",
+                        color: isReady ? "#047857" : isBound ? "#b45309" : "#b91c1c",
+                      }}
+                    >
+                      {isReady ? "✓ Ready" : isBound ? "⏳ Not Ready" : "⚪ Not Logged In"}
+                    </span>
+                  )}
+                  <div className="score-badge">
+                    <b>{score} {score === 1 ? "PT" : "PTS"}</b>
+                  </div>
                 </div>
               </div>
 

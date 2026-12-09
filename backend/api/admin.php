@@ -45,7 +45,7 @@ function load_full_event(PDO $pdo, array $ev): array {
         $completionsByTeam[$c['team_id']][] = (int)$c['mission_id'];
     }
 
-    $tStmt = $pdo->prepare('SELECT id, name, access_code, secret, device_id, device_model, bound_at, members_json FROM teams WHERE event_id = ? ORDER BY id ASC');
+    $tStmt = $pdo->prepare('SELECT id, name, access_code, secret, device_id, device_model, bound_at, ready_at, members_json FROM teams WHERE event_id = ? ORDER BY id ASC');
     $tStmt->execute([$eid]);
     $teams = [];
     $deviceBindings = [];
@@ -58,6 +58,7 @@ function load_full_event(PDO $pdo, array $ev): array {
             'secret' => $t['secret'],
             'completed' => $completionsByTeam[$t['id']] ?? [],
             'members' => is_array($members) ? $members : [],
+            'readyAt' => $t['ready_at'] ? (int)$t['ready_at'] : null,
             'riddleOverrides' => (object)[],
         ];
         if ($t['device_id']) {

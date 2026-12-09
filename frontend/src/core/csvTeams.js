@@ -43,6 +43,7 @@ export function parseParticipantsCsv(csvText) {
   }
 
   const lines = csvText
+    .replace(/^\uFEFF/, "")
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n")
     .split("\n")
@@ -50,15 +51,22 @@ export function parseParticipantsCsv(csvText) {
     .filter((l) => l.length > 0);
 
   if (lines.length === 0) {
-    return { valid: [], rejected: [], headers: [] };
+    return { valid: [], rejected: [], headers: [], contests: [] };
   }
 
   const rawHeaders = parseCsvLine(lines[0]);
-  const lowerHeaders = rawHeaders.map((h) => h.toLowerCase());
+  const lowerHeaders = rawHeaders.map((h) => h.trim().toLowerCase());
 
   const findCol = (patterns, fallbackIdx = -1) => {
-    const idx = lowerHeaders.findIndex((h) => patterns.some((p) => h.includes(p)));
-    return idx !== -1 ? idx : fallbackIdx;
+    for (const p of patterns) {
+      const exactIdx = lowerHeaders.findIndex((h) => h === p);
+      if (exactIdx !== -1) return exactIdx;
+    }
+    for (const p of patterns) {
+      const subIdx = lowerHeaders.findIndex((h) => h.includes(p));
+      if (subIdx !== -1) return subIdx;
+    }
+    return fallbackIdx;
   };
 
   const hasHeaderRow = lowerHeaders.some(
@@ -67,20 +75,34 @@ export function parseParticipantsCsv(csvText) {
 
   const startRow = hasHeaderRow ? 1 : 0;
   const idIdx = hasHeaderRow ? findCol(["student id", "student_id", "id", "roll"], 0) : 0;
-  const nameIdx = hasHeaderRow ? findCol(["name", "full name", "participant"], 1) : 1;
+  const firstNameIdx = hasHeaderRow ? findCol(["first name", "firstname", "given name"], -1) : -1;
+  const lastNameIdx = hasHeaderRow ? findCol(["last name", "lastname", "surname"], -1) : -1;
+  const nameIdx = hasHeaderRow ? findCol(["full name", "name", "participant"], 1) : 1;
   const emailIdx = hasHeaderRow ? findCol(["email", "mail"], -1) : -1;
   const phoneIdx = hasHeaderRow ? findCol(["phone", "mobile", "contact"], -1) : -1;
+  const contestIdx = hasHeaderRow ? findCol(["contest", "segment", "category"], -1) : -1;
 
   const valid = [];
   const rejected = [];
   const seenIds = new Set();
+  const contestSet = new Set();
 
   for (let i = startRow; i < lines.length; i++) {
     const cols = parseCsvLine(lines[i]);
     const id = (cols[idIdx] || "").trim();
-    const name = (cols[nameIdx] || "").trim();
+    const fullName =
+      firstNameIdx >= 0 || lastNameIdx >= 0
+        ? [
+            firstNameIdx >= 0 ? cols[firstNameIdx] : "",
+            lastNameIdx >= 0 ? cols[lastNameIdx] : "",
+          ]
+            .map((s) => (s || "").trim())
+            .filter(Boolean)
+            .join(" ")
+        : (cols[nameIdx] || "").trim();
     const email = emailIdx >= 0 ? (cols[emailIdx] || "").trim() : "";
     const phone = phoneIdx >= 0 ? (cols[phoneIdx] || "").trim() : "";
+    const contest = contestIdx >= 0 ? (cols[contestIdx] || "").trim() : "";
 
     if (!id) {
       rejected.push({ row: i + 1, raw: lines[i], reason: "Missing ID" });
@@ -94,15 +116,17 @@ export function parseParticipantsCsv(csvText) {
     }
 
     seenIds.add(normId);
+    if (contest) contestSet.add(contest);
     valid.push({
       id,
-      name: name || id,
+      name: fullName || id,
       email,
       phone,
+      ...(contest ? { contest } : {}),
     });
   }
 
-  return { valid, rejected, headers: rawHeaders };
+  return { valid, rejected, headers: rawHeaders, contests: Array.from(contestSet) };
 }
 
 /**

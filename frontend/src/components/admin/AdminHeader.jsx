@@ -40,7 +40,22 @@ export function AdminHeader({
     }));
   };
 
+  const teams = event.teams || [];
+  const readyCount = teams.filter((t) => Boolean(t.readyAt)).length;
+  const notReadyTeams = teams.filter((t) => !t.readyAt);
+
   const startHunt = () => {
+    if (notReadyTeams.length > 0) {
+      const preview = notReadyTeams
+        .slice(0, 6)
+        .map((t) => `${t.id} (${t.name})`)
+        .join(", ");
+      const extra = notReadyTeams.length > 6 ? ` and ${notReadyTeams.length - 6} more` : "";
+      const ok = window.confirm(
+        `${notReadyTeams.length} of ${teams.length} teams are NOT ready yet:\n${preview}${extra}\n\nStart the hunt anyway?`
+      );
+      if (!ok) return;
+    }
     setClock((prev) => ({
       ...prev,
       status: "running",
@@ -114,6 +129,9 @@ export function AdminHeader({
           <strong>Treasure Hunt Dashboard</strong>
           <span>
             Editing: <b>{event.title}</b> ({event.status === "active" ? "🟢 LIVE" : event.status.toUpperCase()})
+            {gameClock.status === "idle" && teams.length > 0 && (
+              <> · Ready: <b style={{ color: notReadyTeams.length === 0 ? "#10b981" : "#fdc713" }}>{readyCount}/{teams.length}</b></>
+            )}
           </span>
         </div>
       </div>

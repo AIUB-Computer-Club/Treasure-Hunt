@@ -23,6 +23,25 @@ describe("CSV Participant Parser & Random Team Generator", () => {
     expect(parsed.valid[0].id).toBe("23-10001-1");
   });
 
+  it("combines split First/Last Name columns and extracts form ID, Phone, Contest", () => {
+    const csv = [
+      "Submission,Submission Time,Name - First Name,Name - Last Name,ID,Email,Phone,Contest",
+      "91,Dec 8 2026,Parthib Datta,Ray,25-62869-2,parthibdattaray7@gmail.com,01316524859,Treasure Hunting",
+      "90,Dec 8 2026,Prottoy,Roy,23-53570-3,prottoyroy900@gmail.com,01853519511,Treasure Hunting",
+    ].join("\n");
+
+    const parsed = parseParticipantsCsv(csv);
+    expect(parsed.valid).toHaveLength(2);
+    expect(parsed.valid[0]).toEqual({
+      id: "25-62869-2",
+      name: "Parthib Datta Ray",
+      email: "parthibdattaray7@gmail.com",
+      phone: "01316524859",
+      contest: "Treasure Hunting",
+    });
+    expect(parsed.contests).toEqual(["Treasure Hunting"]);
+  });
+
   it("supports non-destructive 'upsert' and 'replace' diff modes", () => {
     const existing = [
       { id: "23-1", name: "Alice", status: "active", isNew: false, teamId: "THT-001" },

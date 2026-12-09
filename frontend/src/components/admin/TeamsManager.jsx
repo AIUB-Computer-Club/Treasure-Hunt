@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import { jsPDF } from "jspdf";
 import {
   parseParticipantsCsv,
   diffParticipants,
@@ -22,6 +23,7 @@ export function TeamsManager({ event, updateEvent, notify }) {
   const [csvText, setCsvText] = useState("");
   const [csvMode, setCsvMode] = useState("upsert"); // 'upsert' | 'replace'
   const [csvParsed, setCsvParsed] = useState(null);
+  const [contestFilter, setContestFilter] = useState("ALL");
 
   // Team Generator controls
   const [teamSize, setTeamSize] = useState(4);
@@ -46,19 +48,52 @@ export function TeamsManager({ event, updateEvent, notify }) {
   const [editingTeamId, setEditingTeamId] = useState(null);
   const [editForm, setEditForm] = useState(null);
 
+  // Bulk select & safe delete state
+  const [selectedTeamIds, setSelectedTeamIds] = useState(() => new Set());
+  const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+
+  useEffect(() => {
+    setSelectedTeamIds((prev) => {
+      const valid = new Set(teams.map((t) => t.id));
+      const next = new Set();
+      prev.forEach((id) => {
+        if (valid.has(id)) next.add(id);
+      });
+      return next;
+    });
+  }, [teams]);
+
+  const applyParsedCsv = (text) => {
+    setCsvText(text);
+    const parsed = parseParticipantsCsv(text);
+    setCsvParsed(parsed);
+    if (parsed.contests && parsed.contests.length > 1) {
+      const treasureMatch = parsed.contests.find((c) => c.toLowerCase().includes("treasure"));
+      setContestFilter(treasureMatch || "ALL");
+    } else {
+      setContestFilter("ALL");
+    }
+  };
+
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const text = String(reader.result || "");
-      setCsvText(text);
-      setCsvParsed(parseParticipantsCsv(text));
+      applyParsedCsv(String(reader.result || ""));
     };
     reader.readAsText(file);
   };
 
-  const currentDiff = csvParsed ? diffParticipants(participants, csvParsed.valid, csvMode) : null;
+  const filteredCsvRows = csvParsed
+    ? contestFilter === "ALL"
+      ? csvParsed.valid
+      : csvParsed.valid.filter((r) => (r.contest || "") === contestFilter)
+    : [];
+
+  const currentDiff = csvParsed ? diffParticipants(participants, filteredCsvRows, csvMode) : null;
 
   const confirmCsvSync = () => {
     if (!currentDiff) return;
@@ -318,6 +353,189 @@ export function TeamsManager({ event, updateEvent, notify }) {
     notify(`Team ${team.id} deleted.`);
   };
 
+  const toggleSelectTeam = (teamId) => {
+    setSelectedTeamIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(teamId)) next.delete(teamId);
+      else next.add(teamId);
+      return next;
+    });
+  };
+
+  const selectAllTeams = () => setSelectedTeamIds(new Set(teams.map((t) => t.id)));
+  const clearTeamSelection = () => setSelectedTeamIds(new Set());
+
+  const handleConfirmBulkDelete = (e) => {
+    e.preventDefault();
+    if (deleteConfirmText.trim().toUpperCase() !== "DELETE" || selectedTeamIds.size === 0) return;
+    const toDelete = new Set(selectedTeamIds);
+
+    updateEvent((prev) => {
+      const nextAllocs = { ...(prev.allocations || {}) };
+      const nextBindings = { ...(prev.deviceBindings || {}) };
+      const nextSnapshots = { ...(prev.printedSnapshots || {}) };
+      const nextPenalties = { ...(prev.penalties || {}) };
+      const nextFinishes = { ...(prev.verifiedFinishes || {}) };
+
+      toDelete.forEach((tid) => {
+        delete nextAllocs[tid];
+        delete nextBindings[tid];
+        delete nextSnapshots[tid];
+        delete nextPenalties[tid];
+        delete nextFinishes[tid];
+      });
+
+      return {
+        ...prev,
+        teams: (prev.teams || []).filter((t) => !toDelete.has(t.id)),
+        participants: (prev.participants || []).map((p) =>
+          p.teamId && toDelete.has(p.teamId) ? { ...p, teamId: null } : p
+        ),
+        allocations: nextAllocs,
+        deviceBindings: nextBindings,
+        printedSnapshots: nextSnapshots,
+        penalties: nextPenalties,
+        verifiedFinishes: nextFinishes,
+      };
+    });
+
+    notify(`Deleted ${toDelete.size} team${toDelete.size === 1 ? "" : "s"}.`);
+    setSelectedTeamIds(new Set());
+    setShowBulkDeleteModal(false);
+    setDeleteConfirmText("");
+  };
+
+  const handleExportGroupingPdf = () => {
+    if (teams.length === 0 || isExportingPdf) return;
+    setIsExportingPdf(true);
+
+    try {
+      const W = 1654;
+      const H = 2339;
+      const marginX = 64;
+      const headerH = 148;
+      const gapX = 36;
+      const gapY = 32;
+      const colW = Math.floor((W - marginX * 2 - gapX) / 2);
+      const rowH = Math.floor((H - headerH - 72 - gapY * 2) / 3);
+
+      const doc = new jsPDF({
+        orientation: "portrait",
+        unit: "mm",
+        format: "a4",
+        compress: true,
+      });
+
+      const pages = [];
+      for (let i = 0; i < teams.length; i += 6) {
+        pages.push(teams.slice(i, i + 6));
+      }
+
+      const eventTitle = (event.title || "TREASURE HUNT").toUpperCase();
+
+      pages.forEach((pageTeams, pageIdx) => {
+        if (pageIdx > 0) doc.addPage("a4", "portrait");
+
+        const canvas = document.createElement("canvas");
+        canvas.width = W;
+        canvas.height = H;
+        const ctx = canvas.getContext("2d");
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, W, H);
+
+        // Header
+        ctx.fillStyle = "#c05a20";
+        ctx.font = "800 18px Manrope, Segoe UI, Arial, sans-serif";
+        ctx.fillText("TEAM GROUPING ROSTER · PUBLIC PARTICIPANT SHEET", marginX, 62);
+
+        ctx.fillStyle = "#0f172a";
+        ctx.font = "800 34px Manrope, Segoe UI, Arial, sans-serif";
+        ctx.fillText(eventTitle, marginX, 108);
+
+        ctx.fillStyle = "#64748b";
+        ctx.font = "700 20px Manrope, Segoe UI, Arial, sans-serif";
+        ctx.textAlign = "right";
+        ctx.fillText(`Page ${pageIdx + 1} of ${pages.length} · ${teams.length} Teams`, W - marginX, 108);
+        ctx.textAlign = "left";
+
+        ctx.strokeStyle = "#e2e8f0";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(marginX, 130);
+        ctx.lineTo(W - marginX, 130);
+        ctx.stroke();
+
+        pageTeams.forEach((team, slot) => {
+          const col = slot % 2;
+          const row = Math.floor(slot / 2);
+          const x = marginX + col * (colW + gapX);
+          const y = headerH + 16 + row * (rowH + gapY);
+
+          // Card background & border
+          ctx.fillStyle = "#f8fafc";
+          ctx.strokeStyle = "#cbd5e1";
+          ctx.lineWidth = 2;
+          ctx.fillRect(x, y, colW, rowH);
+          ctx.strokeRect(x, y, colW, rowH);
+
+          // Top accent bar
+          ctx.fillStyle = "#171310";
+          ctx.fillRect(x, y, colW, 92);
+
+          // Team ID pill
+          ctx.fillStyle = "#fdc713";
+          ctx.font = "800 22px Manrope, Segoe UI, Arial, sans-serif";
+          ctx.fillText(team.id, x + 26, y + 40);
+
+          // Team Name
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "800 26px Manrope, Segoe UI, Arial, sans-serif";
+          const nameText = team.name.length > 26 ? `${team.name.slice(0, 25)}…` : team.name;
+          ctx.fillText(nameText, x + 26, y + 74);
+
+          // Member count
+          ctx.fillStyle = "#c9bca8";
+          ctx.font = "700 18px Manrope, Segoe UI, Arial, sans-serif";
+          ctx.textAlign = "right";
+          ctx.fillText(`${(team.members || []).length} Members`, x + colW - 24, y + 40);
+          ctx.textAlign = "left";
+
+          // Member rows
+          const members = team.members || [];
+          const maxShow = Math.min(members.length, 10);
+          const lineStep = members.length > 6 ? 48 : 68;
+          for (let i = 0; i < maxShow; i++) {
+            const m = members[i];
+            const my = y + 132 + i * lineStep;
+            ctx.fillStyle = "#0f172a";
+            ctx.font = "700 22px Manrope, Segoe UI, Arial, sans-serif";
+            const label = `${i + 1}. ${m.name}`;
+            const clipped = label.length > 32 ? `${label.slice(0, 31)}…` : label;
+            ctx.fillText(clipped, x + 26, my);
+
+            ctx.fillStyle = "#64748b";
+            ctx.font = "600 18px Manrope, Segoe UI, Arial, sans-serif";
+            ctx.fillText(`ID: ${m.id}`, x + 54, my + 24);
+          }
+        });
+
+        doc.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, 210, 297, undefined, "FAST");
+      });
+
+      const safeSlug =
+        (event.title || "event")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "event";
+      const filename = `${safeSlug}-team-grouping.pdf`;
+      doc.save(filename);
+      notify(`Downloaded ${filename} (${pages.length} A4 page${pages.length === 1 ? "" : "s"}).`);
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   return (
     <div className="teams-manager-container">
       <div className="page-intro">
@@ -330,8 +548,16 @@ export function TeamsManager({ event, updateEvent, notify }) {
           <button className="outline-btn" onClick={() => setCsvModalOpen(true)}>
             📤 Import / Update CSV
           </button>
+          <button
+            className="outline-btn"
+            onClick={handleExportGroupingPdf}
+            disabled={teams.length === 0 || isExportingPdf}
+            title="Download public A4 PDF showing teams and members (no passwords) for participants"
+          >
+            {isExportingPdf ? "Generating PDF..." : "📄 Team Grouping PDF"}
+          </button>
           <button className="outline-btn" onClick={handleExportCsv} disabled={teams.length === 0}>
-            📥 Export Teams CSV
+            📥 Export Credentials CSV
           </button>
           <button className="primary-btn" onClick={() => setShowAddModal(true)}>
             + Add Team
@@ -422,14 +648,75 @@ export function TeamsManager({ event, updateEvent, notify }) {
         )}
       </div>
 
+      {/* Bulk Selection Bar */}
+      {teams.length > 0 && (
+        <div
+          className="card"
+          style={{
+            marginBottom: "16px",
+            padding: "12px 18px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "10px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className={`filter-btn ${selectedTeamIds.size === teams.length ? "active" : ""}`}
+              onClick={selectedTeamIds.size === teams.length ? clearTeamSelection : selectAllTeams}
+            >
+              {selectedTeamIds.size === teams.length
+                ? `✓ All Selected (${teams.length})`
+                : `Select All Teams (${teams.length})`}
+            </button>
+            {selectedTeamIds.size > 0 && (
+              <button type="button" className="filter-btn" onClick={clearTeamSelection}>
+                Clear ({selectedTeamIds.size})
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className="outline-btn btn-small"
+            style={{
+              borderColor: selectedTeamIds.size > 0 ? "#fca5a5" : undefined,
+              color: selectedTeamIds.size > 0 ? "#b91c1c" : undefined,
+              background: selectedTeamIds.size > 0 ? "#fef2f2" : undefined,
+            }}
+            disabled={selectedTeamIds.size === 0}
+            onClick={() => {
+              setDeleteConfirmText("");
+              setShowBulkDeleteModal(true);
+            }}
+          >
+            🗑️ Delete Selected ({selectedTeamIds.size})
+          </button>
+        </div>
+      )}
+
       {/* Teams Grid */}
       <div className="teams-cards-grid">
         {teams.map((t) => {
           const binding = deviceBindings[t.id];
+          const isSelected = selectedTeamIds.has(t.id);
           return (
-            <div className="card team-mgmt-card" key={t.id}>
+            <div
+              className="card team-mgmt-card"
+              key={t.id}
+              style={isSelected ? { borderColor: "#f29140", boxShadow: "0 0 0 2px #f2914033" } : undefined}
+            >
               <div className="team-mgmt-top">
                 <div className="team-mgmt-title">
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() => toggleSelectTeam(t.id)}
+                    title={`Select ${t.id}`}
+                    style={{ accentColor: "#ed683c", width: "16px", height: "16px", cursor: "pointer" }}
+                  />
                   <span className="team-mini-avatar">{t.name[0]}</span>
                   <div>
                     <h3>{t.name}</h3>
@@ -500,19 +787,35 @@ export function TeamsManager({ event, updateEvent, notify }) {
               <button className="close-btn" onClick={() => setCsvModalOpen(false)}>✕</button>
             </div>
 
-            <label>Upload CSV File (Columns: Student ID, Name, Email, Phone)</label>
+            <label>Upload CSV File (Supports Form Exports: ID, First/Last Name or Name, Email, Phone, Contest)</label>
             <input type="file" accept=".csv,text/csv" onChange={handleFileUpload} style={{ marginBottom: "12px" }} />
 
             <label>Or Paste CSV Content</label>
             <textarea
               className="riddle-edit"
               value={csvText}
-              onChange={(e) => {
-                setCsvText(e.target.value);
-                setCsvParsed(parseParticipantsCsv(e.target.value));
-              }}
-              placeholder={"Student ID,Name,Email\n23-50001-1,Ayesha Rahman,ayesha@aiub.edu"}
+              onChange={(e) => applyParsedCsv(e.target.value)}
+              placeholder={"ID,Name - First Name,Name - Last Name,Email,Phone,Contest\n25-62869-2,Parthib Datta,Ray,parthib@gmail.com,01316524859,Treasure Hunting"}
             />
+
+            {csvParsed?.contests?.length > 1 && (
+              <div style={{ marginTop: "10px" }}>
+                <label>Filter by Contest Column</label>
+                <select
+                  className="verify-team-select"
+                  style={{ margin: 0 }}
+                  value={contestFilter}
+                  onChange={(e) => setContestFilter(e.target.value)}
+                >
+                  <option value="ALL">All Contests ({csvParsed.valid.length})</option>
+                  {csvParsed.contests.map((c) => (
+                    <option key={c} value={c}>
+                      {c} ({csvParsed.valid.filter((r) => r.contest === c).length})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div style={{ display: "flex", gap: "16px", margin: "12px 0", fontSize: "11px" }}>
               <label style={{ display: "flex", alignItems: "center", gap: "6px", margin: 0 }}>
@@ -727,6 +1030,60 @@ export function TeamsManager({ event, updateEvent, notify }) {
                     setEditingTeamId(null);
                     setEditForm(null);
                   }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Bulk Delete Teams Confirmation Modal */}
+      {showBulkDeleteModal && (
+        <div className="modal-overlay">
+          <div className="modal-box">
+            <div className="card-heading">
+              <div>
+                <span className="eyebrow" style={{ color: "#b91c1c" }}>DANGEROUS ACTION</span>
+                <h2>
+                  Delete {selectedTeamIds.size === teams.length ? `All ${teams.length}` : selectedTeamIds.size} Selected Team{selectedTeamIds.size === 1 ? "" : "s"}?
+                </h2>
+              </div>
+              <button className="close-btn" onClick={() => setShowBulkDeleteModal(false)}>✕</button>
+            </div>
+            <div className="warning-box" style={{ background: "#fef2f2", borderColor: "#fecaca", color: "#991b1b" }}>
+              <b>Warning: This cannot be undone!</b>
+              <p>
+                Deleting these teams will permanently wipe their allocations, printed QR snapshots, device locks, mission progress, penalties, and finish verifications.
+              </p>
+              <small style={{ color: "#991b1b" }}>
+                Any CSV-imported participants in these teams will return to the Unassigned Pool.
+              </small>
+            </div>
+            <form onSubmit={handleConfirmBulkDelete}>
+              <label style={{ display: "block", fontSize: "11px", fontWeight: 700, marginBottom: "6px" }}>
+                Type <code>DELETE</code> to confirm:
+              </label>
+              <input
+                className="token-input"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="Type DELETE"
+                autoFocus
+              />
+              <div className="token-line modal-actions">
+                <button
+                  type="submit"
+                  className="primary-btn"
+                  style={{ background: "#dc2626", boxShadow: "none" }}
+                  disabled={deleteConfirmText.trim().toUpperCase() !== "DELETE"}
+                >
+                  Permanently Delete {selectedTeamIds.size} Team{selectedTeamIds.size === 1 ? "" : "s"}
+                </button>
+                <button
+                  type="button"
+                  className="outline-btn"
+                  onClick={() => setShowBulkDeleteModal(false)}
                 >
                   Cancel
                 </button>

@@ -5,6 +5,20 @@ $bootstrap = file_exists(dirname(__DIR__) . '/private/bootstrap.php')
 require_once $bootstrap;
 
 $pdo = db();
+$action = $_GET['action'] ?? '';
+$method = $_SERVER['REQUEST_METHOD'];
+
+if ($method === 'POST' && $action === 'set-ready') {
+    $user = require_auth('team');
+    $input = json_input();
+    $isReady = !empty($input['ready']);
+    $readyAt = $isReady ? (int) round(microtime(true) * 1000) : null;
+
+    $stmt = $pdo->prepare('UPDATE teams SET ready_at = ? WHERE event_id = ? AND id = ?');
+    $stmt->execute([$readyAt, $user['eventId'], $user['teamId']]);
+    json_response(['ok' => true, 'readyAt' => $readyAt]);
+}
+
 $ev = $pdo->query("SELECT id, title, subtitle, logo_data_url, status, clock_status, clock_started_at, duration_minutes, clock_paused_at, pause_elapsed_seconds FROM events WHERE status = 'active' LIMIT 1")->fetch();
 
 if (!$ev) {
@@ -35,7 +49,7 @@ $responseEvent = [
 $user = $_SESSION['user'] ?? null;
 if ($user && ($user['type'] ?? '') === 'team' && ($user['eventId'] ?? '') === $eid) {
     $tid = $user['teamId'];
-    $tStmt = $pdo->prepare('SELECT id, name, secret, members_json FROM teams WHERE event_id = ? AND id = ? LIMIT 1');
+    $tStmt = $pdo->prepare('SELECT id, name, secret, ready_at, members_json FROM teams WHERE event_id = ? AND id = ? LIMIT 1');
     $tStmt->execute([$eid, $tid]);
     $t = $tStmt->fetch();
 
@@ -73,6 +87,7 @@ if ($user && ($user['type'] ?? '') === 'team' && ($user['eventId'] ?? '') === $e
             'id' => $t['id'],
             'name' => $t['name'],
             'secret' => $t['secret'],
+            'readyAt' => $t['ready_at'] ? (int)$t['ready_at'] : null,
             'completed' => $completed,
             'members' => $t['members_json'] ? json_decode($t['members_json'], true) : [],
             'riddleOverrides' => (object)[],
