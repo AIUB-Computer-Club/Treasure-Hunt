@@ -7,7 +7,7 @@
  *   and displays the Victory QR to bring along with the physical treasure item to the Finish Desk.
  */
 
-import { parseAndValidateScan } from "./crypto.js";
+import { parseAndValidateScan, decryptRiddleWithToken } from "./crypto.js";
 
 /**
  * Filter stages applicable to this specific team (shared + exclusive)
@@ -83,8 +83,14 @@ export function processScan({
   const nextMission = myStages[currentIdx + 1] || null;
   const allDone = !nextMission || newCompleted.length >= myStages.length;
 
-  if (nextRiddle && nextMission) {
-    newRiddleOverrides[nextMission.id] = nextRiddle;
+  const unlockedRiddle =
+    nextRiddle ||
+    (nextMission && team.encryptedRiddles?.[nextMission.id]
+      ? decryptRiddleWithToken(team.encryptedRiddles[nextMission.id], token, team.id, nextMission.id)
+      : "");
+
+  if (unlockedRiddle && nextMission) {
+    newRiddleOverrides[nextMission.id] = unlockedRiddle;
   }
 
   const updatedTeam = {

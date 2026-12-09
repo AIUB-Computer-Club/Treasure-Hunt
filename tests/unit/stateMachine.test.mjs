@@ -5,7 +5,7 @@ import {
   scoreFor,
   processScan,
 } from "../../frontend/src/core/stateMachine.js";
-import { tokenFor, sharedTokenFor, createChainedPayload } from "../../frontend/src/core/crypto.js";
+import { tokenFor, sharedTokenFor, createChainedPayload, encryptRiddleWithToken } from "../../frontend/src/core/crypto.js";
 
 describe("Core State Machine Engine (Pure QR + Shared Final QR)", () => {
   const sampleStages = [
@@ -64,6 +64,28 @@ describe("Core State Machine Engine (Pure QR + Shared Final QR)", () => {
     expect(result.updatedTeam.riddleOverrides[2]).toBe("Mission 2 Riddle Text");
     expect(result.scanRecord.points).toBe(1);
     expect(result.allDone).toBe(false);
+  });
+
+  it("decrypts preloaded encrypted Bangla riddle offline using compact QR token", () => {
+    const token1 = tokenFor({ id: "THT-001", secret: "SEC001" }, sampleStages[0]);
+    const banglaClue = "তিনটি ক্ষুদ্রতম স্বাভাবিক সংখ্যার রহস্য সমাধান করো।";
+    const team = {
+      id: "THT-001",
+      secret: "SEC001",
+      completed: [],
+      encryptedRiddles: {
+        2: encryptRiddleWithToken(banglaClue, token1, "THT-001", 2),
+      },
+    };
+    const compactQr = createChainedPayload({ teamId: "THT-001", stageId: 1, token: token1 });
+    const result = processScan({
+      rawInput: compactQr,
+      team,
+      stages: sampleStages,
+      allTeams: [team],
+    });
+    expect(result.ok).toBe(true);
+    expect(result.updatedTeam.riddleOverrides[2]).toBe(banglaClue);
   });
 
   it("rejects scanning the shared Final Treasure QR while still on Mission 1", () => {

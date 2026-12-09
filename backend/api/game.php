@@ -46,6 +46,56 @@ $responseEvent = [
     ],
 ];
 
+function imul32(int $a, int $b): int {
+    $a &= 0xFFFFFFFF;
+    $b &= 0xFFFFFFFF;
+    $ah = ($a >> 16) & 0xFFFF;
+    $al = $a & 0xFFFF;
+    $bh = ($b >> 16) & 0xFFFF;
+    $bl = $b & 0xFFFF;
+    $res = ($al * $bl) + ((($ah * $bl + $al * $bh) & 0xFFFF) << 16);
+    $res &= 0xFFFFFFFF;
+    return ($res & 0x80000000) ? $res - 0x100000000 : $res;
+}
+
+function cyrb53_php(string $str, int $seed = 0x4a52): int {
+    $h1 = 0xdeadbeef ^ $seed;
+    $h2 = 0x41c6ce57 ^ $seed;
+    // Match JS charCodeAt (UTF-16 code units) for ASCII/BMP strings
+    $utf16 = mb_convert_encoding($str, 'UTF-16BE', 'UTF-8');
+    $len = strlen($utf16);
+    for ($i = 0; $i < $len; $i += 2) {
+        $ch = (ord($utf16[$i]) << 8) | ord($utf16[$i + 1]);
+        $h1 = imul32($h1 ^ $ch, 2654435761);
+        $h2 = imul32($h2 ^ $ch, 1597334677);
+    }
+    $h1 = imul32($h1 ^ (($h1 & 0xFFFFFFFF) >> 16), 2246822507) ^ imul32($h2 ^ (($h2 & 0xFFFFFFFF) >> 13), 3266489909);
+    $h2 = imul32($h2 ^ (($h2 & 0xFFFFFFFF) >> 16), 2246822507) ^ imul32($h1 ^ (($h1 & 0xFFFFFFFF) >> 13), 3266489909);
+    return 4294967296 * (2097151 & $h2) + ($h1 & 0xFFFFFFFF);
+}
+
+function token_for_php(string $secretOrId, int $stageId, string $salt = 'jarvis5-qr-salt'): string {
+    $hash = cyrb53_php("{$secretOrId}:{$stageId}:{$salt}", 0x4a52);
+    $b36 = strtoupper(str_pad(base_convert((string)$hash, 10, 36), 10, '0', STR_PAD_LEFT));
+    return substr($b36, -10);
+}
+
+function encrypt_riddle_with_token(string $plainText, string $token, string $teamId, int $missionId, string $salt = 'jarvis5-qr-salt'): string {
+    if ($plainText === '' || $token === '') return '';
+    $len = strlen($plainText);
+    $out = '';
+    $block = '';
+    for ($i = 0; $i < $len; $i++) {
+        $pos = $i % 32;
+        if ($pos === 0) {
+            $counter = intdiv($i, 32);
+            $block = hash('sha256', "{$token}:{$teamId}:{$missionId}:{$salt}:{$counter}", true);
+        }
+        $out .= chr(ord($plainText[$i]) ^ ord($block[$pos]));
+    }
+    return base64_encode($out);
+}
+
 $user = $_SESSION['user'] ?? null;
 if ($user && ($user['type'] ?? '') === 'team' && ($user['eventId'] ?? '') === $eid) {
     $tid = $user['teamId'];
@@ -60,26 +110,45 @@ if ($user && ($user['type'] ?? '') === 'team' && ($user['eventId'] ?? '') === $e
 
         $allocs = [];
         $riddleBankSafe = [];
+        $encryptedRiddles = [];
 
-        // Only reveal unlocked mission riddles after kickoff (never before kickoff, never locked future riddles, and never answer locations!)
+        // Only reveal unlocked mission riddles in plaintext; lock future riddles with previous QR's token for 100% offline unlock
         if ($ev['clock_status'] !== 'idle' && !empty($missions)) {
             $unlockedCount = min(count($completed) + 1, count($missions));
             $unlockedIds = array_map(fn($m) => $m['id'], array_slice($missions, 0, $unlockedCount));
-            $placeholders = implode(',', array_fill(0, count($unlockedIds), '?'));
-            $aStmt = $pdo->prepare("
+
+            $aStmt = $pdo->prepare('
                 SELECT a.mission_id, r.id AS riddle_id, r.content
                 FROM team_allocations a
                 JOIN riddles r ON a.riddle_id = r.id AND a.event_id = r.event_id
-                WHERE a.event_id = ? AND a.team_id = ? AND a.mission_id IN ($placeholders)
-            ");
-            $aStmt->execute(array_merge([$eid, $tid], $unlockedIds));
+                WHERE a.event_id = ? AND a.team_id = ?
+            ');
+            $aStmt->execute([$eid, $tid]);
+            $byMission = [];
             foreach ($aStmt->fetchAll() as $row) {
-                $allocs[(int)$row['mission_id']] = $row['riddle_id'];
-                $riddleBankSafe[] = [
-                    'id' => $row['riddle_id'],
-                    'missionId' => (int)$row['mission_id'],
-                    'content' => $row['content'],
-                ];
+                $byMission[(int)$row['mission_id']] = $row;
+            }
+
+            $secretOrId = $t['secret'] ?: $tid;
+            foreach ($missions as $idx => $m) {
+                $mid = (int)$m['id'];
+                if (!isset($byMission[$mid])) continue;
+                $row = $byMission[$mid];
+                $allocs[$mid] = $row['riddle_id'];
+
+                if (in_array($mid, $unlockedIds, true)) {
+                    $riddleBankSafe[] = [
+                        'id' => $row['riddle_id'],
+                        'missionId' => $mid,
+                        'content' => $row['content'],
+                    ];
+                }
+
+                if ($idx > 0) {
+                    $prevMid = (int)$missions[$idx - 1]['id'];
+                    $prevToken = token_for_php($secretOrId, $prevMid);
+                    $encryptedRiddles[(string)$mid] = encrypt_riddle_with_token($row['content'], $prevToken, $tid, $mid);
+                }
             }
         }
 
@@ -90,6 +159,7 @@ if ($user && ($user['type'] ?? '') === 'team' && ($user['eventId'] ?? '') === $e
             'readyAt' => $t['ready_at'] ? (int)$t['ready_at'] : null,
             'completed' => $completed,
             'members' => $t['members_json'] ? json_decode($t['members_json'], true) : [],
+            'encryptedRiddles' => $encryptedRiddles ?: (object)[],
             'riddleOverrides' => (object)[],
         ]];
         $responseEvent['allocations'] = [$tid => $allocs];

@@ -8,6 +8,8 @@ import {
   parseAndValidateScan,
   createVictoryProof,
   verifyVictoryProof,
+  encryptRiddleWithToken,
+  decryptRiddleWithToken,
 } from "../../frontend/src/core/crypto.js";
 
 describe("Core Crypto Utilities", () => {
@@ -60,6 +62,22 @@ describe("Core Crypto Utilities", () => {
     expect(parsed.stageId).toBe(1);
     expect(parsed.token).toBe(token);
     expect(parsed.nextRiddle).toBe(nextRiddle);
+  });
+
+  it("keeps compact QR payloads under 65 bytes and encrypts/decrypts long Bangla riddles offline", () => {
+    const banglaRiddle =
+      "প্রথমে সংখ্যার জটটা খোলো—এমন তিনটি ক্ষুদ্রতম স্বাভাবিক সংখ্যা আছে, যাদের যোগফল আর গুণফল হুবহু সমান; সেই ফলাফলই তোমার পরের ভবনের পরিচয়। আর ভবনের ওই সংখ্যার মৌলিক উৎপাদকগুলোর (prime factors) মধ্যে যেটি সবচেয়ে ছোট, তত তলাতেই থেমে যাও।";
+    const compactPayload = createChainedPayload({
+      teamId: "THT-001",
+      stageId: 1,
+      token: "ABC1234567",
+    });
+    expect(compactPayload.length).toBeLessThan(65);
+
+    const cipher = encryptRiddleWithToken(banglaRiddle, "ABC1234567", "THT-001", 2);
+    expect(cipher).not.toContain("প্রথমে");
+    expect(decryptRiddleWithToken(cipher, "ABC1234567", "THT-001", 2)).toBe(banglaRiddle);
+    expect(decryptRiddleWithToken(cipher, "WRONGTKN99", "THT-001", 2)).not.toBe(banglaRiddle);
   });
 
   it("accepts signed shared 'ALL' final QR payloads for any team and rejects tampered signatures", () => {

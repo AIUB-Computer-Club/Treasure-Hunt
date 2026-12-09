@@ -127,16 +127,10 @@ export function QRPrintCenter({ event, updateEvent, notify }) {
         const currentRiddleId = allocations[team.id]?.[m.id];
         const currentRiddle = riddleBank.find((r) => r.id === currentRiddleId);
 
-        const nextMission = missions[idx + 1];
-        const nextRiddleId = nextMission ? allocations[team.id]?.[nextMission.id] : null;
-        const nextRiddle = riddleBank.find((r) => r.id === nextRiddleId);
-        const nextClueText = nextRiddle?.content || (nextMission ? `Solve ${nextMission.name}` : "");
-
         const chainedPayload = createChainedPayload({
           teamId: team.id,
           stageId: m.id,
           token,
-          nextRiddle: nextClueText,
         });
 
         items.push({
