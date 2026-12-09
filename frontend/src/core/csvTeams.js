@@ -57,13 +57,14 @@ export function parseParticipantsCsv(csvText) {
   const rawHeaders = parseCsvLine(lines[0]);
   const lowerHeaders = rawHeaders.map((h) => h.trim().toLowerCase());
 
-  const findCol = (patterns, fallbackIdx = -1) => {
+  const findCol = (patterns, fallbackIdx = -1, excludePatterns = []) => {
+    const isExcluded = (h) => excludePatterns.some((ex) => h.includes(ex));
     for (const p of patterns) {
-      const exactIdx = lowerHeaders.findIndex((h) => h === p);
+      const exactIdx = lowerHeaders.findIndex((h) => !isExcluded(h) && h === p);
       if (exactIdx !== -1) return exactIdx;
     }
     for (const p of patterns) {
-      const subIdx = lowerHeaders.findIndex((h) => h.includes(p));
+      const subIdx = lowerHeaders.findIndex((h) => !isExcluded(h) && h.includes(p));
       if (subIdx !== -1) return subIdx;
     }
     return fallbackIdx;
@@ -74,7 +75,13 @@ export function parseParticipantsCsv(csvText) {
   );
 
   const startRow = hasHeaderRow ? 1 : 0;
-  const idIdx = hasHeaderRow ? findCol(["student id", "student_id", "id", "roll"], 0) : 0;
+  const idIdx = hasHeaderRow
+    ? findCol(
+        ["student id", "student_id", "aiub id", "aiub_id", "university id", "id", "roll"],
+        0,
+        ["submission", "entry", "response", "serial", "row"]
+      )
+    : 0;
   const firstNameIdx = hasHeaderRow ? findCol(["first name", "firstname", "given name"], -1) : -1;
   const lastNameIdx = hasHeaderRow ? findCol(["last name", "lastname", "surname"], -1) : -1;
   const nameIdx = hasHeaderRow ? findCol(["full name", "name", "participant"], 1) : 1;

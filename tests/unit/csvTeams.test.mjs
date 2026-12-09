@@ -42,6 +42,18 @@ describe("CSV Participant Parser & Random Team Generator", () => {
     expect(parsed.contests).toEqual(["Treasure Hunting"]);
   });
 
+  it("ignores Submission ID column in favor of AIUB/Student ID column", () => {
+    const csv = [
+      "Submission ID,Name - First Name,Name - Last Name,AIUB ID,Email",
+      "91,Parthib Datta,Ray,25-62869-2,parthib@gmail.com",
+    ].join("\n");
+
+    const parsed = parseParticipantsCsv(csv);
+    expect(parsed.valid).toHaveLength(1);
+    expect(parsed.valid[0].id).toBe("25-62869-2");
+    expect(parsed.valid[0].name).toBe("Parthib Datta Ray");
+  });
+
   it("supports non-destructive 'upsert' and 'replace' diff modes", () => {
     const existing = [
       { id: "23-1", name: "Alice", status: "active", isNew: false, teamId: "THT-001" },

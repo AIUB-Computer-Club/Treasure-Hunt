@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { jsPDF } from "jspdf";
 import {
   parseParticipantsCsv,
@@ -53,6 +53,7 @@ export function TeamsManager({ event, updateEvent, notify }) {
   const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const backupInputRef = useRef(null);
 
   useEffect(() => {
     setSelectedTeamIds((prev) => {
@@ -410,14 +411,12 @@ export function TeamsManager({ event, updateEvent, notify }) {
     setIsExportingPdf(true);
 
     try {
-      const W = 1654;
-      const H = 2339;
-      const marginX = 64;
-      const headerH = 148;
-      const gapX = 36;
-      const gapY = 32;
-      const colW = Math.floor((W - marginX * 2 - gapX) / 2);
-      const rowH = Math.floor((H - headerH - 72 - gapY * 2) / 3);
+      const toPdfSafe = (str) =>
+        String(str || "")
+          .replace(/[\u2018\u2019]/g, "'")
+          .replace(/[\u201C\u201D]/g, '"')
+          .replace(/[\u2013\u2014]/g, "-")
+          .replace(/[^\x20-\x7E\xA0-\xFF]/g, " ");
 
       const doc = new jsPDF({
         orientation: "portrait",
@@ -426,101 +425,102 @@ export function TeamsManager({ event, updateEvent, notify }) {
         compress: true,
       });
 
+      const pageW = 210;
+      const marginX = 12;
+      const headerBottomY = 23;
+      const gapX = 6;
+      const gapY = 3.5;
+      const colW = (pageW - marginX * 2 - gapX) / 2; // 90 mm
+      const rowH = 42.5; // 6 rows * 42.5 + 5 * 3.5 = 272.5 mm -> fits A4 cleanly
+
       const pages = [];
-      for (let i = 0; i < teams.length; i += 6) {
-        pages.push(teams.slice(i, i + 6));
+      for (let i = 0; i < teams.length; i += 12) {
+        pages.push(teams.slice(i, i + 12));
       }
 
-      const eventTitle = (event.title || "TREASURE HUNT").toUpperCase();
+      const eventTitle = toPdfSafe((event.title || "TREASURE HUNT").toUpperCase());
 
       pages.forEach((pageTeams, pageIdx) => {
         if (pageIdx > 0) doc.addPage("a4", "portrait");
 
-        const canvas = document.createElement("canvas");
-        canvas.width = W;
-        canvas.height = H;
-        const ctx = canvas.getContext("2d");
-
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, W, H);
-
         // Header
-        ctx.fillStyle = "#c05a20";
-        ctx.font = "800 18px Manrope, Segoe UI, Arial, sans-serif";
-        ctx.fillText("TEAM GROUPING ROSTER · PUBLIC PARTICIPANT SHEET", marginX, 62);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(7.5);
+        doc.setTextColor(192, 90, 32);
+        doc.text("TEAM GROUPING ROSTER · SEARCHABLE PARTICIPANT SHEET", marginX, 11);
 
-        ctx.fillStyle = "#0f172a";
-        ctx.font = "800 34px Manrope, Segoe UI, Arial, sans-serif";
-        ctx.fillText(eventTitle, marginX, 108);
+        doc.setFontSize(14);
+        doc.setTextColor(15, 23, 42);
+        doc.text(eventTitle, marginX, 18);
 
-        ctx.fillStyle = "#64748b";
-        ctx.font = "700 20px Manrope, Segoe UI, Arial, sans-serif";
-        ctx.textAlign = "right";
-        ctx.fillText(`Page ${pageIdx + 1} of ${pages.length} · ${teams.length} Teams`, W - marginX, 108);
-        ctx.textAlign = "left";
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(
+          `Page ${pageIdx + 1} of ${pages.length} · ${teams.length} Teams`,
+          pageW - marginX,
+          18,
+          { align: "right" }
+        );
 
-        ctx.strokeStyle = "#e2e8f0";
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(marginX, 130);
-        ctx.lineTo(W - marginX, 130);
-        ctx.stroke();
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.4);
+        doc.line(marginX, 20.5, pageW - marginX, 20.5);
 
         pageTeams.forEach((team, slot) => {
           const col = slot % 2;
           const row = Math.floor(slot / 2);
           const x = marginX + col * (colW + gapX);
-          const y = headerH + 16 + row * (rowH + gapY);
+          const y = headerBottomY + row * (rowH + gapY);
 
-          // Card background & border
-          ctx.fillStyle = "#f8fafc";
-          ctx.strokeStyle = "#cbd5e1";
-          ctx.lineWidth = 2;
-          ctx.fillRect(x, y, colW, rowH);
-          ctx.strokeRect(x, y, colW, rowH);
+          // Card border & background
+          doc.setFillColor(250, 251, 253);
+          doc.setDrawColor(203, 213, 225);
+          doc.setLineWidth(0.35);
+          doc.rect(x, y, colW, rowH, "FD");
 
-          // Top accent bar
-          ctx.fillStyle = "#171310";
-          ctx.fillRect(x, y, colW, 92);
+          // Compact dark header bar
+          const barH = 7.2;
+          doc.setFillColor(23, 19, 16);
+          doc.rect(x, y, colW, barH, "F");
 
-          // Team ID pill
-          ctx.fillStyle = "#fdc713";
-          ctx.font = "800 22px Manrope, Segoe UI, Arial, sans-serif";
-          ctx.fillText(team.id, x + 26, y + 40);
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(8.5);
+          doc.setTextColor(253, 199, 19);
+          doc.text(toPdfSafe(team.id), x + 2.5, y + 4.8);
 
-          // Team Name
-          ctx.fillStyle = "#ffffff";
-          ctx.font = "800 26px Manrope, Segoe UI, Arial, sans-serif";
-          const nameText = team.name.length > 26 ? `${team.name.slice(0, 25)}…` : team.name;
-          ctx.fillText(nameText, x + 26, y + 74);
+          const idWidth = doc.getTextWidth(toPdfSafe(team.id));
+          doc.setTextColor(255, 255, 255);
+          const safeName = toPdfSafe(team.name);
+          const clippedName = safeName.length > 26 ? `${safeName.slice(0, 25)}...` : safeName;
+          doc.text(` · ${clippedName}`, x + 2.5 + idWidth, y + 4.8);
 
-          // Member count
-          ctx.fillStyle = "#c9bca8";
-          ctx.font = "700 18px Manrope, Segoe UI, Arial, sans-serif";
-          ctx.textAlign = "right";
-          ctx.fillText(`${(team.members || []).length} Members`, x + colW - 24, y + 40);
-          ctx.textAlign = "left";
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(7.5);
+          doc.setTextColor(201, 188, 168);
+          doc.text(`${(team.members || []).length}`, x + colW - 2.5, y + 4.8, { align: "right" });
 
-          // Member rows
+          // Compact single-line member rows (100% Ctrl+F searchable)
           const members = team.members || [];
-          const maxShow = Math.min(members.length, 10);
-          const lineStep = members.length > 6 ? 48 : 68;
+          const maxShow = Math.min(members.length, 7);
+          const lineStep = members.length > 5 ? 4.7 : 5.6;
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(members.length > 5 ? 7.5 : 8.2);
+          doc.setTextColor(15, 23, 42);
+
           for (let i = 0; i < maxShow; i++) {
             const m = members[i];
-            const my = y + 132 + i * lineStep;
-            ctx.fillStyle = "#0f172a";
-            ctx.font = "700 22px Manrope, Segoe UI, Arial, sans-serif";
-            const label = `${i + 1}. ${m.name}`;
-            const clipped = label.length > 32 ? `${label.slice(0, 31)}…` : label;
-            ctx.fillText(clipped, x + 26, my);
-
-            ctx.fillStyle = "#64748b";
-            ctx.font = "600 18px Manrope, Segoe UI, Arial, sans-serif";
-            ctx.fillText(`ID: ${m.id}`, x + 54, my + 24);
+            const my = y + barH + 5 + i * lineStep;
+            const line = toPdfSafe(`${i + 1}. ${m.name} (${m.id})`);
+            const fitted = line.length > 48 ? `${line.slice(0, 47)}...` : line;
+            doc.text(fitted, x + 2.5, my);
+          }
+          if (members.length > maxShow) {
+            doc.setTextColor(100, 116, 139);
+            doc.setFontSize(7);
+            doc.text(`+${members.length - maxShow} more`, x + 2.5, y + rowH - 2);
           }
         });
-
-        doc.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, 210, 297, undefined, "FAST");
       });
 
       const safeSlug =
@@ -530,10 +530,81 @@ export function TeamsManager({ event, updateEvent, notify }) {
           .replace(/^-|-$/g, "") || "event";
       const filename = `${safeSlug}-team-grouping.pdf`;
       doc.save(filename);
-      notify(`Downloaded ${filename} (${pages.length} A4 page${pages.length === 1 ? "" : "s"}).`);
+      notify(`Downloaded ${filename} (${pages.length} compact searchable A4 page${pages.length === 1 ? "" : "s"}).`);
     } finally {
       setIsExportingPdf(false);
     }
+  };
+
+  const handleExportTeamsBackup = () => {
+    if (teams.length === 0) return;
+    const payload = {
+      version: 1,
+      eventTitle: event.title || "",
+      exportedAt: new Date().toISOString(),
+      teams: teams.map((t) => ({
+        id: t.id,
+        name: t.name,
+        password: t.password || "team123",
+        secret: t.secret,
+        members: t.members || [],
+      })),
+      participants,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safeSlug = (event.title || "teams").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    a.href = url;
+    a.download = `${safeSlug}-teams-backup.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify(`Exported ${teams.length} teams backup (.json).`);
+  };
+
+  const handleRestoreTeamsBackup = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || "{}"));
+        if (!Array.isArray(parsed.teams) || parsed.teams.length === 0) {
+          notify("Invalid backup file: no teams found.");
+          return;
+        }
+        const ok = window.confirm(
+          `Restore ${parsed.teams.length} team(s) from "${file.name}"?\n\nThis replaces current teams, clears test completions & device locks, and restores all original Team IDs, Passwords, QR Secrets, and Members.`
+        );
+        if (!ok) return;
+
+        const restoredTeams = parsed.teams.map((t) => ({
+          id: String(t.id),
+          name: String(t.name || t.id),
+          password: String(t.password || "team123"),
+          secret: String(t.secret || generateSecret()),
+          members: Array.isArray(t.members) ? t.members : [],
+          completed: [],
+          riddleOverrides: {},
+        }));
+
+        updateEvent((prev) => ({
+          ...prev,
+          teams: restoredTeams,
+          ...(Array.isArray(parsed.participants) ? { participants: parsed.participants } : {}),
+          deviceBindings: {},
+          verifiedFinishes: {},
+          penalties: {},
+          printedSnapshots: {},
+        }));
+        notify(`Restored ${restoredTeams.length} teams from backup!`);
+      } catch {
+        notify("Could not read backup file. Make sure it is a valid Teams Backup .json file.");
+      }
+    };
+    reader.readAsText(file);
   };
 
   return (
@@ -546,18 +617,40 @@ export function TeamsManager({ event, updateEvent, notify }) {
         </div>
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
           <button className="outline-btn" onClick={() => setCsvModalOpen(true)}>
-            📤 Import / Update CSV
+            📤 Import CSV
           </button>
           <button
             className="outline-btn"
             onClick={handleExportGroupingPdf}
             disabled={teams.length === 0 || isExportingPdf}
-            title="Download public A4 PDF showing teams and members (no passwords) for participants"
+            title="Download compact, Ctrl+F searchable A4 PDF for participants"
           >
             {isExportingPdf ? "Generating PDF..." : "📄 Team Grouping PDF"}
           </button>
+          <button
+            className="outline-btn"
+            onClick={handleExportTeamsBackup}
+            disabled={teams.length === 0}
+            title="Save full teams backup (.json) before a test run so you can restore the exact same teams later"
+          >
+            💾 Export Backup
+          </button>
+          <button
+            className="outline-btn"
+            onClick={() => backupInputRef.current?.click()}
+            title="Restore teams from a previously exported .json backup"
+          >
+            📂 Restore Backup
+          </button>
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: "none" }}
+            onChange={handleRestoreTeamsBackup}
+          />
           <button className="outline-btn" onClick={handleExportCsv} disabled={teams.length === 0}>
-            📥 Export Credentials CSV
+            📥 Credentials CSV
           </button>
           <button className="primary-btn" onClick={() => setShowAddModal(true)}>
             + Add Team
@@ -846,6 +939,12 @@ export function TeamsManager({ event, updateEvent, notify }) {
                   <span>🔴 Rejected Rows:</span>
                   <b>{csvParsed.rejected.length}</b>
                 </div>
+                {filteredCsvRows.length > 0 && (
+                  <div style={{ marginTop: "8px", paddingTop: "8px", borderTop: "1px solid #e2e8f0", fontSize: "10px", color: "#475569" }}>
+                    <b>Sample detected:</b>{" "}
+                    {filteredCsvRows.slice(0, 2).map((r) => `${r.id} (${r.name})`).join(" · ")}
+                  </div>
+                )}
               </div>
             )}
 
