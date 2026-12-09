@@ -43,14 +43,26 @@ function App() {
       const body = await res.json();
       if (saveTimerRef.current) return;
       if (body?.ok && Array.isArray(body.events)) {
-        setStore((prev) => ({
-          events: body.events,
-          activeEventId: body.activeEventId || null,
-          editingEventId:
-            body.events.some((e) => e.id === prev.editingEventId)
-              ? prev.editingEventId
-              : body.activeEventId || body.events[0]?.id || null,
-        }));
+        setStore((prev) => {
+          const prevSnapById = new Map(
+            prev.events.map((pe) => [pe.id, pe.printedSnapshots || {}])
+          );
+          const mergedEvents = body.events.map((be) => ({
+            ...be,
+            printedSnapshots:
+              Object.keys(be.printedSnapshots || {}).length > 0
+                ? be.printedSnapshots
+                : prevSnapById.get(be.id) || {},
+          }));
+          return {
+            events: mergedEvents,
+            activeEventId: body.activeEventId || null,
+            editingEventId:
+              mergedEvents.some((e) => e.id === prev.editingEventId)
+                ? prev.editingEventId
+                : body.activeEventId || mergedEvents[0]?.id || null,
+          };
+        });
       }
     } catch {
       // Offline: keep cached store
