@@ -442,6 +442,14 @@ function App() {
     );
   }, [leaderboardEvent]);
 
+  const isAdmin = user?.role === "admin";
+  const gameClock = activeEvent?.gameClock;
+  useEffect(() => {
+    if (!user || isAdmin || gameClock?.status !== "running") return;
+    const t = setInterval(() => setClockNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [user, isAdmin, gameClock?.status]);
+
   if (!user) {
     return (
       <Login
@@ -458,17 +466,9 @@ function App() {
     );
   }
 
-  const isAdmin = user.role === "admin";
   const brandTitle = isAdmin ? "Treasure Hunt" : activeEvent?.title || "Treasure Hunt";
   const brandSubtitle = isAdmin ? "ACC ORGANIZER" : activeEvent?.subtitle || "AIUB COMPUTER CLUB";
   const brandLogo = isAdmin ? "/brand/acc-logo.png" : activeEvent?.logoDataUrl || "/brand/acc-logo.png";
-
-  const gameClock = activeEvent?.gameClock;
-  useEffect(() => {
-    if (isAdmin || gameClock?.status !== "running") return;
-    const t = setInterval(() => setClockNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [isAdmin, gameClock?.status]);
 
   let countdownDisplay = "";
   if (!isAdmin && gameClock && (gameClock.status === "running" || gameClock.status === "paused")) {
